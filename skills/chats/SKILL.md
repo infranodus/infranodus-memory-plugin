@@ -16,9 +16,10 @@ Nothing is sent by the hook. The statements reach InfraNodus only through the In
 
 If the user asked where something was discussed ($ARGUMENTS, or their question) and the block says the graph is up to date or only this chat is new, skip the build:
 
-- A question or a description: `retrieve_from_knowledge_base` with the graph name and the question as `prompt`. If the right chat is not among the first results, call it once more with `wikilinksMode: "wikilinksAndConcepts"`, which also matches ordinary words.
-- "Which chats touched X": `get_node_neighborhood` with the graph name and `node` X.
-- Answer with the chat's title, its date and its link or resume command, quoted from the statement. If nothing fits, say so; a chat older than the transcripts kept on this machine is not in the graph.
+- A question or a description: `retrieve_from_knowledge_base` with the graph name and the question as `prompt`. Only the `[[entities]]` of the statements are nodes, so a question matches best when it uses a name from the block's entity list. If the right chat is not among the first results, call it once more with `wikilinksMode: "wikilinksAndConcepts"`, which also matches ordinary words.
+- "Which chats touched X": `get_node_neighborhood` with the graph name and `node` X, where X is one of the entity names; for an ordinary word add `wikilinksMode: "wikilinksAndConcepts"`.
+- **The search always returns some chats, also when none fits.** Read the statements it returns and name a chat only when its statement is about what was asked. Otherwise say that no chat in the graph covers it, and that the graph holds only this project's chats still kept on this machine: the work may have been done in another project's folder.
+- Answer with the chat's title, its date and its link or resume command, quoted from the statement.
 
 ## Building or updating the graph
 
@@ -26,14 +27,14 @@ If the user asked where something was discussed ($ARGUMENTS, or their question) 
 
 2. **Write one statement per chat:**
    - One paragraph of plain sentences, at most 1000 characters with the ending, no line breaks. InfraNodus cuts a longer statement into two.
-   - Start with the title as a short sentence, then say what was asked, what was found or built, and what was decided.
-   - Mark every feature, page, tool, service, file and concept the statement names as a `[[wikilink]]`. Use a name from the block's list when the thing is already there, in exactly that spelling; add a new name only for something the list lacks, never for a synonym. Write the brackets as you write the sentence, so it still reads as a sentence.
+   - Start with a title as a short sentence: the chat's `title`, reworded when it is cut off, a branch name, misspelt, or holds a person's or an account's name. Then say what was asked, what was found or built, and what was decided. The body often lacks the agent's answers: when it does not show how something ended, say what was asked and worked on, and do not make up an outcome.
+   - Mark every feature, page, tool, service, file and concept the statement names as a `[[wikilink]]`. Use a name from the block's list when the thing is already there, in exactly that spelling; add a new name only for something the list lacks, never for a synonym. For a new name use the project's own spelling of the thing (the name of the tool, file or repository as it is written), and one name per thing across all statements of the run. Write the brackets as you write the sentence, so it still reads as a sentence.
    - End with `Chat from <started, as YYYY-MM-DD>: <wayBack>`.
-   - Leave out names of people and customers, figures the user would not want stored, and anything that looks like a key.
+   - Leave out names of people, customers and accounts, paths that hold a user name, business figures (revenue, conversion rates, user counts), and anything that looks like a key.
    - A `continued` chat: rewrite its `previousStatement` to cover the whole chat and keep its `previousTags` unless the subject changed.
-   - `trivial` chats (slash commands only): one statement for several of them on the same subject, or list their sessions under `skipped`.
+   - Several chats that only repeat one short request, and `trivial` chats (slash commands only): one statement for all of them, with every session in its `sessions`, or list them under `skipped`.
 
-3. **Tag each statement** with one or two themes from the block's tag list. A graph has at most 12 tags, so a tag is a working area ("billing", "onboarding", "infrastructure"), never the title of one chat. On the first build, choose the whole list after reading all digests. Later, add a tag only when no existing one fits and it would suit several chats.
+3. **Tag each statement** with one or two themes from the block's tag list. A graph has at most 12 tags, so a tag is a working area ("billing", "onboarding", "infrastructure"), never the title of one chat. On the first build the list is empty: choose it after reading all digests, six to ten tags, so that later chats still have room. Later, add a tag only when no existing one fits and it would suit several chats.
 
 4. **Write the statements file** at the path the block gives:
 
@@ -53,12 +54,14 @@ If the user asked where something was discussed ($ARGUMENTS, or their question) 
 6. **On the first build, show the user** the tag list and three of the statements and ask whether to upload. On later runs, upload without asking.
 
 7. **Upload:**
-   - New chats: one `create_knowledge_graph` call with `graphName` from the block, `statements`, `categories` (each statement's tags) and `timestamps` (each chat's `started` date), and `wikilinksMode: "wikilinksOnly"`. The same call with the same `graphName` adds to an existing graph. If the tool refuses the size, send two halves.
-   - Continued chats: `update_statements` with the graph name, `edits: [{ "match": <previousStatement>, "content": <the new statement> }]` and `confirm: true`. If it finds no match, add the statement with `create_knowledge_graph` instead and tell the user the old one is still in the graph.
+   - New chats: one `create_knowledge_graph` call with `graphName` from the block, `statements`, `categories` (each statement's tags), `timestamps` (each chat's `started` value, without the milliseconds, e.g. `2026-11-03T10:00:00Z`) and `wikilinksMode: "wikilinksOnly"`. The same call with the same `graphName` adds to an existing graph. If the tool refuses the size, send two halves.
+   - Continued chats: `update_statements` with the graph name, `edits: [{ "match": <previousStatement>, "content": <the new statement> }]` and `confirm: true`; add `categories` to an edit only when the tags changed. The user's request to update the graph is the approval, so there is no dry run first. If it reports an edit as unmatched, add that statement with `create_knowledge_graph` instead and tell the user the old one is still in the graph.
+   - The tools ask for further required fields, such as `context`: fill them as their schemas say.
+   - **"Graph not found" just after the build:** for a few minutes a graph that was just created is not found by some calls ("select an existing graph", "was not found in your account"). The graph is there: wait a minute and repeat the call, up to three times, before telling the user.
 
 8. **Record it:** run `python3 <plugin root>/hooks/memory.py chats done` from the project folder. Without this the next run describes the same chats again.
 
-9. **Tell the user** the graph's name and link, how many chats it covers, the tags, and anything the block said about chats not read in this run or transcripts that were already deleted. If the block says more chats remain, offer to run the command again.
+9. **Tell the user** the graph's name and link, how many chats it covers, the tags, and what the block said was not covered: chats "without any prompt" (sessions in which nothing was typed but slash commands), chats not read in this run, and transcripts that were already deleted. If the block says more chats remain, offer to run the command again. A chat that is still going, this one included, shows as continued on the next run; that is expected.
 
 ## Without transcripts
 
