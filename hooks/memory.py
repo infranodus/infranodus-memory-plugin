@@ -15,6 +15,10 @@ Standard library only, so it starts fast and needs nothing installed.
     memory.py off|on|status|save|forget-last|recall QUERY|optimize|dream|remember
                               the same commands from a shell, for the project
                               in cwd (clients without the expansion hook)
+    memory.py chats [check|done]
+                              the chats graph (hooks/chats.py): digest the
+                              project's chats, check the statements written
+                              from them, record them after the upload
 
 The API key is optional and has one source: the plugin's settings. Claude Code
 hands every plugin option to the plugin's hooks as CLAUDE_PLUGIN_OPTION_*, and
@@ -62,7 +66,7 @@ DEFAULT_API_BASE = "https://infranodus.com/api/v1"
 RECALL_TIMEOUT_S = 2.0
 COMMAND_TIMEOUT_S = 15.0  # a typed command may wait; a prompt may not
 COMMAND_PREFIX = "infranodus-memory:"
-COMMANDS = ("off", "on", "status", "save", "forget-last", "recall", "optimize", "dream", "remember")
+COMMANDS = ("off", "on", "status", "save", "forget-last", "recall", "optimize", "dream", "remember", "chats")
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 INGEST_TIMEOUT_S = 30.0
 MIN_EXCERPT_CHARS = 500  # less than this carries nothing worth an AI call
@@ -1024,6 +1028,15 @@ def command(name, cwd, args="", event=None):
         )
     if name == "remember":
         return project_line(project)
+    if name == "chats":
+        import chats
+
+        step = args.strip().split(" ")[0]
+        if step == "check":
+            return chats.check(project, home_dir())
+        if step == "done":
+            return chats.done(project, home_dir())
+        return chats.digest(cwd, project, home_dir(), transcripts_dir(cwd))
     return status_text(project, settings)
 
 
@@ -1113,6 +1126,7 @@ def main():
         return 0
     if action in COMMANDS or action == "graphs":
         CLIENT = detect_client()
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         print(command(action, os.getcwd(), " ".join(sys.argv[2:])))
         return 0
     print(

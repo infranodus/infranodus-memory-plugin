@@ -43,6 +43,11 @@ With an API key:
 - **Kept on your machine,** in `~/.infranodus/`: which projects are off, which
   sessions were recalled and uploaded, uploads waiting for a retry, and a
   timing log. The key is not stored there.
+- **The chats graph** (`/infranodus-memory:chats`) reads the session
+  transcripts of the project on your machine and writes short, redacted
+  digests of them to `~/.infranodus/chats/`. The hook sends none of it: only
+  the one-paragraph statements Claude writes from the digests go to your
+  InfraNodus account, through the connector, when you run the command.
 
 ## Install
 
@@ -115,6 +120,7 @@ With an API key set:
 | `/infranodus-memory:save` | Save what this session learned now instead of at its end. Claude also runs it when you ask in plain words ("save what we learned to memory") |
 | `/infranodus-memory:optimize [learnings \| <topic> \| claude \| claude-mem \| mem0 \| all]` | Analyse the project's memory with InfraNodus `optimize_knowledge_base`: its InfraNodus learnings and topic graphs, and also Claude's own memory notes, claude-mem or mem0 when present (sent as they are, not stored). Then it proposes statements that bridge the gaps it finds and saves only the ones you approve |
 | `/infranodus-memory:dream [transcend] [area or concept]` | Consolidate the project's learnings. Claude replays up to 30 of them, the oldest unchecked ones first, against the repo and the transcripts of the sessions they came from, then shows one plan: which to correct, which to retire as outdated or duplicate, and which few to mark `core` so that every session gets them. It also asks the question that connects the graph's insight clusters (the ones InfraNodus picks for the state of the graph, as highlighted in the app), and answers it from the repo; a question the repo can't answer is saved as an open question. Nothing changes until you approve it. Retired learnings are kept in the graph, left out of recall. Each dream goes on where the last one stopped. With `transcend` first, it also looks outward after consolidating: up to two ideas that link the memory to concepts beyond it. They are unverified, so they are labelled `transcend`, kept out of all recall, and retired by a later dream if no session took them up within 60 days |
+| `/infranodus-memory:chats [what to find]` | Build or update a graph of the chats held in this project (`chats-<project>`): one statement per chat with the features and tools it was about as `[[entities]]`, one or two theme tags, and a link back to the chat. Reads the session transcripts on this machine and sends only the statements Claude writes, through the connector. With a question, it finds the chat where something was discussed |
 | `/infranodus-memory:forget-last` | Remove the learnings automatic memory saved from the last session |
 | `/infranodus-memory:status` | Show the project name, whether memory is on, whether a key is set, whether the InfraNodus tools are available, and which features are active |
 | `/infranodus-memory:off`, `:on` | Turn automatic memory off or back on for the current project on this machine. The graph is kept |
@@ -149,6 +155,9 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
 - `~/.infranodus/sessions/`, `~/.infranodus/uploaded/`: which sessions already
   had their recall, and how far each was uploaded.
 - `~/.infranodus/queue/`: uploads that failed, retried later (kept 7 days).
+- `~/.infranodus/chats/<project>/`: for the chats graph, the digests of the
+  current run and `state.json`, the statement and tags of every chat already
+  in the graph.
 - `~/.infranodus/timings.log`: how long each hook run took.
 
 ## Development
