@@ -37,7 +37,7 @@ This command works through the InfraNodus MCP tools, from whatever InfraNodus se
 4. **Propose new statements** that improve the structure, up to 8 per source, best first:
    - Mostly bridges: each connects concepts from two clusters the analysis found unconnected, by stating a real relation between them.
    - Some may develop an under-developed area, or balance a structure the analysis calls biased (one idea dominating).
-   - Every statement names at least two entities as `[[wikilinks]]`, because each wikilink becomes a node and the statement links them. One fact or relation per statement, under 300 characters, self-contained.
+   - Every statement marks every important entity it names as a `[[wikilink]]`, usually two to four and at least two, because each wikilink becomes a node and the statement links them. One fact or relation per statement, under 300 characters, self-contained.
    - Only what is true. For project knowledge, check against this repo's code and docs before proposing; a relation you can't confirm becomes a question (type `question`). For other memory, use only what the memories and this conversation support. Never invent a fact to fill a gap.
    - For a learnings statement, give its type: location, trap, convention, decision (with its reason), workflow, question or approach.
 
