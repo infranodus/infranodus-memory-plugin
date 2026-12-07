@@ -170,20 +170,27 @@ class MemoryHookTest(unittest.TestCase):
         self.assertNotIn("systemMessage", next_session)
         self.assertEqual(len(FakeRecall.calls), 2)
 
-    def test_recall_mode_is_sent_only_when_set_and_graph_vector_may_wait_longer(self):
-        self.hook()
-        self.assertNotIn("mode", FakeRecall.calls[0]["body"])
-        self.hook(session="s2", env=dict(self.env, INFRANODUS_RECALL_MODE="graph"))
-        self.assertEqual(FakeRecall.calls[1]["body"]["mode"], "graph")
-        self.hook(session="s3", env=dict(self.env, INFRANODUS_RECALL_MODE="nonsense"))
-        self.assertNotIn("mode", FakeRecall.calls[2]["body"])
+    def test_recall_mode_is_graph_unless_set_and_graph_vector_may_wait_longer(self):
+        setting = "CLAUDE_PLUGIN_OPTION_RECALL"
+        cases = [
+            ({}, "graph"),
+            ({setting: "graph-vector"}, "graph-vector"),
+            ({setting: "words"}, "words"),
+            ({setting: "nonsense"}, "graph"),
+            ({setting: "words", "INFRANODUS_RECALL_MODE": "graph-vector"}, "graph-vector"),
+            ({setting: "words", "INFRANODUS_RECALL_MODE": "nonsense"}, "words"),
+        ]
+        for index, (extra, expected) in enumerate(cases):
+            self.hook(session="m%d" % index, env=dict(self.env, **extra))
+            self.assertEqual(FakeRecall.calls[index]["body"]["mode"], expected, extra)
+        self.assertIn("Recall: graph", self.command("status"))
 
         # Slower than the 2 s limit: dropped by default, kept in graph-vector
         FakeRecall.delay = memory.RECALL_TIMEOUT_S + 0.5
         dropped, _ = self.hook(session="s4")
         self.assertIsNone(dropped)
         kept, _ = self.hook(
-            session="s5", env=dict(self.env, INFRANODUS_RECALL_MODE="graph-vector")
+            session="s5", env=dict(self.env, CLAUDE_PLUGIN_OPTION_RECALL="graph-vector")
         )
         self.assertEqual(kept["hookSpecificOutput"]["additionalContext"], BLOCK)
 
@@ -579,7 +586,7 @@ class MemoryUploadTest(MemoryHookTest):
         with open(os.path.join(ROOT, ".claude-plugin", "plugin.json")) as f:
             manifest = json.load(f)
         self.assertNotIn("mcpServers", manifest)
-        self.assertEqual(sorted(manifest["userConfig"]), ["api_key", "exclude_paths", "save"])
+        self.assertEqual(sorted(manifest["userConfig"]), ["api_key", "exclude_paths", "recall", "save"])
         self.assertFalse(manifest["userConfig"]["api_key"].get("required"))
         self.assertTrue(manifest["userConfig"]["api_key"]["sensitive"])
         self.assertFalse(os.path.exists(os.path.join(ROOT, ".mcp.json")),
