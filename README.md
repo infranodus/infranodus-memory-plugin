@@ -148,10 +148,10 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
   (how to work in each project) or `memories` (facts about clients,
   companies, cases, each in its own `memory-<topic>` graph).
 - `propose` (optional): saving learnings while you work, not only when the
-  session ends. `off` (the default), `ask` (at a pause in the work, such as
-  a finished task or before a commit, Claude proposes up to five learnings
-  and saves the ones you approve) or `auto` (it saves them and tells you
-  what it saved). It works through your InfraNodus connector, with or
+  session ends. `ask` (the default: at a pause in the work, such as a
+  finished task or before a commit, Claude proposes up to five learnings
+  and saves the ones you approve), `auto` (it saves them and tells you what
+  it saved) or `off` (learnings are saved only when the session ends). It works through your InfraNodus connector, with or
   without an API key. What was saved this way is not counted a second time
   when the session is uploaded at its end.
 - `exclude_paths` (optional): folders where memory never runs, e.g.
@@ -179,6 +179,12 @@ For a local InfraNodus server, start Claude Code with
 `INFRANODUS_API_BASE=http://localhost:3000/api/v1` in the shell and set the
 key in `/plugin`. The key is only sent to infranodus.com or to a server on
 this machine; any other address is refused.
+
+`INFRANODUS_RECALL_MODE` picks how the server matches learnings to the first
+prompt: `words` (the default: shared words and entities), `graph` (GraphRAG
+through the graph's relations and two hops) or `graph-vector` (the same, plus
+a similarity search when the prompt matched fewer than three learnings
+directly; the hook then waits up to 4 s instead of 2 s).
 
 - Build plan and tasks: `docs/plan.md` and `docs/todo/` in the
   [repository](https://github.com/infranodus/infranodus-memory-plugin)

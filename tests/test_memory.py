@@ -97,6 +97,8 @@ class MemoryHookTest(unittest.TestCase):
             INFRANODUS_TRANSCRIPTS=os.path.join(self.tmp, "projects"),
             CLAUDE_PLUGIN_OPTION_API_KEY="k123",
             INFRANODUS_API_BASE=self.base,
+            # Off, so that the recall tests see the recall output alone.
+            CLAUDE_PLUGIN_OPTION_PROPOSE="off",
         )
         self.env.pop("INFRANODUS_MEMORY_DISABLE", None)
 
@@ -187,8 +189,14 @@ class MemoryHookTest(unittest.TestCase):
         self.assertIn("tell the user in one line", context)
         self.assertNotIn("ask which to save", context)
 
-        unknown, _ = self.hook(session="s4", env=dict(self.env, CLAUDE_PLUGIN_OPTION_PROPOSE="yes"))
-        self.assertEqual(unknown["hookSpecificOutput"]["additionalContext"], BLOCK)
+        for session, value in (("s4", "yes"), ("s5", None)):
+            env = dict(self.env, CLAUDE_PLUGIN_OPTION_PROPOSE=value or "")
+            if value is None:
+                env.pop("CLAUDE_PLUGIN_OPTION_PROPOSE")
+            default, _ = self.hook(session=session, env=env)
+            self.assertIn(
+                "ask which to save", default["hookSpecificOutput"]["additionalContext"]
+            )
 
     def test_the_instruction_needs_no_key_and_survives_a_failed_recall(self):
         env = dict(self.env, CLAUDE_PLUGIN_OPTION_PROPOSE="ask")
@@ -226,6 +234,23 @@ class MemoryHookTest(unittest.TestCase):
                        capture_output=True, text=True, env=self.env, timeout=10)
         quiet, _ = self.hook()
         self.assertIsNone(quiet)
+
+    def test_recall_mode_is_sent_only_when_set_and_graph_vector_may_wait_longer(self):
+        self.hook()
+        self.assertNotIn("mode", FakeRecall.calls[0]["body"])
+        self.hook(session="s2", env=dict(self.env, INFRANODUS_RECALL_MODE="graph"))
+        self.assertEqual(FakeRecall.calls[1]["body"]["mode"], "graph")
+        self.hook(session="s3", env=dict(self.env, INFRANODUS_RECALL_MODE="nonsense"))
+        self.assertNotIn("mode", FakeRecall.calls[2]["body"])
+
+        # Slower than the 2 s limit: dropped by default, kept in graph-vector
+        FakeRecall.delay = memory.RECALL_TIMEOUT_S + 0.5
+        dropped, _ = self.hook(session="s4")
+        self.assertIsNone(dropped)
+        kept, _ = self.hook(
+            session="s5", env=dict(self.env, INFRANODUS_RECALL_MODE="graph-vector")
+        )
+        self.assertEqual(kept["hookSpecificOutput"]["additionalContext"], BLOCK)
 
     def test_off_sends_nothing_and_on_restores(self):
         self.assertIn("now off for demo-repo", self.command("off"))

@@ -39,7 +39,8 @@ Grok ignores a hook's stdout, so for it the recall block is also written to
 
 The hook never slows Claude down or gets in its way (design doc, "Performance:
 never slow the agent down"): it does work only on the first prompt of a
-session, calls /api/v1/recall once with a 2 s timeout, and on any failure
+session, calls /api/v1/recall once with a 2 s timeout (4 s when
+INFRANODUS_RECALL_MODE=graph-vector, see recall_mode), and on any failure
 prints nothing and exits 0.
 
 Local state lives in ~/.infranodus/ (design doc, "Where memory state lives"):
@@ -400,15 +401,16 @@ def save_setting():
 
 
 PROPOSE_OPTIONS = ("off", "ask", "auto")
+PROPOSE_DEFAULT = "ask"
 PROPOSE_MAX_PER_PAUSE = 5
 
 
 def propose_setting():
-    """Saving learnings during a session, not only at its end: off (the
-    default), ask (the agent proposes statements and saves the approved
-    ones) or auto (it saves them and says what it saved)."""
+    """Saving learnings during a session, not only at its end: ask (the
+    default: the agent proposes statements and saves the approved ones),
+    auto (it saves them and says what it saved) or off."""
     value = _setting(os.environ.get("CLAUDE_PLUGIN_OPTION_PROPOSE")).lower()
-    return value if value in PROPOSE_OPTIONS else "off"
+    return value if value in PROPOSE_OPTIONS else PROPOSE_DEFAULT
 
 
 def propose_instruction(project):
@@ -489,6 +491,33 @@ def session_started_at(session_id):
     except OSError:
         return None
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started))
+
+
+RECALL_MODES = ("words", "graph", "graph-vector")
+# graph-vector embeds the learnings on the server when the prompt matched
+# little in the graph, which takes about 1.5 s on 300 learnings.
+RECALL_VECTOR_TIMEOUT_S = 4.0
+
+
+def recall_mode():
+    """INFRANODUS_RECALL_MODE: how the server matches learnings to the
+    prompt. words (its default: shared words and entities), graph (GraphRAG
+    through the graph's edges) or graph-vector (the same with a vector-search
+    fallback, slower). None leaves the choice to the server."""
+    mode = _setting(os.environ.get("INFRANODUS_RECALL_MODE")).lower()
+    return mode if mode in RECALL_MODES else None
+
+
+def recall_body(project, prompt):
+    body = {"project": project, "prompt": prompt, "client": CLIENT}
+    mode = recall_mode()
+    if mode:
+        body["mode"] = mode
+    return body
+
+
+def recall_timeout():
+    return RECALL_VECTOR_TIMEOUT_S if recall_mode() == "graph-vector" else RECALL_TIMEOUT_S
 
 
 def post(base, key, path, body, timeout):
@@ -579,8 +608,8 @@ def hook_prompt(event):
             base,
             key,
             "/recall",
-            {"project": project, "prompt": event.get("prompt") or "", "client": CLIENT},
-            RECALL_TIMEOUT_S,
+            recall_body(project, event.get("prompt") or ""),
+            recall_timeout(),
         )
     except Exception:
         if not instruction:
@@ -1091,7 +1120,7 @@ def recall_now(project, query):
         try:
             status, body = post(
                 base, key, "/recall",
-                {"project": project, "prompt": query, "client": CLIENT},
+                recall_body(project, query),
                 COMMAND_TIMEOUT_S,
             )
         except Exception as error:

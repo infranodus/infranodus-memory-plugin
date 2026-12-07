@@ -38,8 +38,8 @@
     "propose": {
       "type": "string",
       "title": "Save learnings during a session (optional)",
-      "description": "off (the default: learnings are saved when a session ends), ask (at pauses in the work the agent proposes up to five learnings and saves the ones you approve), or auto (it saves them and tells you what it saved). Uses your InfraNodus connector.",
-      "default": "off"
+      "description": "ask (the default: at pauses in the work the agent proposes up to five learnings and saves the ones you approve), auto (it saves them and tells you what it saved), or off (learnings are saved only when a session ends). Uses your InfraNodus connector.",
+      "default": "ask"
     },
     "exclude_paths": {
       "type": "string",
