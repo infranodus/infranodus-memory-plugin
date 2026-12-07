@@ -147,6 +147,13 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
 - `save` (optional): what sessions save. `both` (the default), `learnings`
   (how to work in each project) or `memories` (facts about clients,
   companies, cases, each in its own `memory-<topic>` graph).
+- `propose` (optional): saving learnings while you work, not only when the
+  session ends. `off` (the default), `ask` (at a pause in the work, such as
+  a finished task or before a commit, Claude proposes up to five learnings
+  and saves the ones you approve) or `auto` (it saves them and tells you
+  what it saved). It works through your InfraNodus connector, with or
+  without an API key. What was saved this way is not counted a second time
+  when the session is uploaded at its end.
 - `exclude_paths` (optional): folders where memory never runs, e.g.
   `~/clients/*, ~/private`.
 - `~/.infranodus/memory.json`: the projects turned off and the projects you

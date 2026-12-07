@@ -35,6 +35,12 @@
       "description": "both (the default: learnings about each project, and facts about clients, companies and cases, each in its own memory-<topic> graph), learnings, or memories.",
       "default": "both"
     },
+    "propose": {
+      "type": "string",
+      "title": "Save learnings during a session (optional)",
+      "description": "off (the default: learnings are saved when a session ends), ask (at pauses in the work the agent proposes up to five learnings and saves the ones you approve), or auto (it saves them and tells you what it saved). Uses your InfraNodus connector.",
+      "default": "off"
+    },
     "exclude_paths": {
       "type": "string",
       "title": "Folders to leave out (optional)",
