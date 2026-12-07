@@ -170,6 +170,23 @@ class MemoryHookTest(unittest.TestCase):
         self.assertNotIn("systemMessage", next_session)
         self.assertEqual(len(FakeRecall.calls), 2)
 
+    def test_recall_mode_is_sent_only_when_set_and_graph_vector_may_wait_longer(self):
+        self.hook()
+        self.assertNotIn("mode", FakeRecall.calls[0]["body"])
+        self.hook(session="s2", env=dict(self.env, INFRANODUS_RECALL_MODE="graph"))
+        self.assertEqual(FakeRecall.calls[1]["body"]["mode"], "graph")
+        self.hook(session="s3", env=dict(self.env, INFRANODUS_RECALL_MODE="nonsense"))
+        self.assertNotIn("mode", FakeRecall.calls[2]["body"])
+
+        # Slower than the 2 s limit: dropped by default, kept in graph-vector
+        FakeRecall.delay = memory.RECALL_TIMEOUT_S + 0.5
+        dropped, _ = self.hook(session="s4")
+        self.assertIsNone(dropped)
+        kept, _ = self.hook(
+            session="s5", env=dict(self.env, INFRANODUS_RECALL_MODE="graph-vector")
+        )
+        self.assertEqual(kept["hookSpecificOutput"]["additionalContext"], BLOCK)
+
     def test_off_sends_nothing_and_on_restores(self):
         self.assertIn("now off for demo-repo", self.command("off"))
         out, _ = self.hook()

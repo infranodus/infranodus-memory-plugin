@@ -173,6 +173,12 @@ For a local InfraNodus server, start Claude Code with
 key in `/plugin`. The key is only sent to infranodus.com or to a server on
 this machine; any other address is refused.
 
+`INFRANODUS_RECALL_MODE` picks how the server matches learnings to the first
+prompt: `words` (the default: shared words and entities), `graph` (GraphRAG
+through the graph's relations and two hops) or `graph-vector` (the same, plus
+a similarity search when the prompt matched fewer than three learnings
+directly; the hook then waits up to 4 s instead of 2 s).
+
 - Build plan and tasks: `docs/plan.md` and `docs/todo/` in the
   [repository](https://github.com/infranodus/infranodus-memory-plugin)
 - The copy for Anthropic's plugin directory: `scripts/release-directory.sh`
