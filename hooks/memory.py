@@ -39,8 +39,8 @@ Grok ignores a hook's stdout, so for it the recall block is also written to
 
 The hook never slows Claude down or gets in its way (design doc, "Performance:
 never slow the agent down"): it does work only on the first prompt of a
-session, calls /api/v1/recall once with a 2 s timeout (4 s when the recall
-setting is graph-vector, see recall_mode), and on any failure
+session, calls /api/v1/recall once with a 4 s timeout (2 s when the recall
+setting is not graph-vector, see recall_mode), and on any failure
 prints nothing and exits 0.
 
 Local state lives in ~/.infranodus/ (design doc, "Where memory state lives"):
@@ -399,16 +399,17 @@ def save_setting():
 
 
 RECALL_MODES = ("words", "graph", "graph-vector")
-RECALL_DEFAULT = "graph"
+RECALL_DEFAULT = "graph-vector"
 # graph-vector embeds the learnings on the server when the prompt matched
 # little in the graph, which takes about 1.5 s on 300 learnings.
 RECALL_VECTOR_TIMEOUT_S = 4.0
 
 
 def recall_mode():
-    """How the server matches learnings to the prompt: graph (the default:
-    GraphRAG through the graph's edges), graph-vector (the same with a
-    vector-search fallback, slower) or words (shared words and entities).
+    """How the server matches learnings to the prompt: graph-vector (the
+    default: GraphRAG through the graph's edges, with a vector-search
+    fallback when little matched), graph (without the fallback, faster) or
+    words (shared words and entities).
     The recall setting picks it; INFRANODUS_RECALL_MODE, when set to one of
     the three, comes first (for clients without a settings screen)."""
     for value in (

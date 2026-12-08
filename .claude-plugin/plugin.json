@@ -38,8 +38,8 @@
     "recall": {
       "type": "string",
       "title": "How learnings are matched to your prompt (optional)",
-      "description": "graph (the default: through the relations in the memory graph), graph-vector (the same, plus a similarity search when little matched; better on plain-language prompts, can add a second or more), or words (shared words only).",
-      "default": "graph"
+      "description": "graph-vector (the default: through the relations in the memory graph, plus a similarity search when little matched, which can add a second or more), graph (the relations only, faster; nothing is recalled when nothing matches), or words (shared words only).",
+      "default": "graph-vector"
     },
     "exclude_paths": {
       "type": "string",
