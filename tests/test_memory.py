@@ -170,6 +170,30 @@ class MemoryHookTest(unittest.TestCase):
         self.assertNotIn("systemMessage", next_session)
         self.assertEqual(len(FakeRecall.calls), 2)
 
+    def test_recall_mode_is_graph_vector_unless_set_and_only_it_waits_longer(self):
+        setting = "CLAUDE_PLUGIN_OPTION_RECALL"
+        cases = [
+            ({}, "graph-vector"),
+            ({setting: "graph"}, "graph"),
+            ({setting: "words"}, "words"),
+            ({setting: "nonsense"}, "graph-vector"),
+            ({setting: "words", "INFRANODUS_RECALL_MODE": "graph"}, "graph"),
+            ({setting: "words", "INFRANODUS_RECALL_MODE": "nonsense"}, "words"),
+        ]
+        for index, (extra, expected) in enumerate(cases):
+            self.hook(session="m%d" % index, env=dict(self.env, **extra))
+            self.assertEqual(FakeRecall.calls[index]["body"]["mode"], expected, extra)
+        self.assertIn("Recall: graph-vector", self.command("status"))
+
+        # Slower than the 2 s limit: kept by default, dropped in graph
+        FakeRecall.delay = memory.RECALL_TIMEOUT_S + 0.5
+        kept, _ = self.hook(session="s4")
+        self.assertEqual(kept["hookSpecificOutput"]["additionalContext"], BLOCK)
+        dropped, _ = self.hook(
+            session="s5", env=dict(self.env, CLAUDE_PLUGIN_OPTION_RECALL="graph")
+        )
+        self.assertIsNone(dropped)
+
     def test_off_sends_nothing_and_on_restores(self):
         self.assertIn("now off for demo-repo", self.command("off"))
         out, _ = self.hook()
@@ -238,10 +262,10 @@ class MemoryHookTest(unittest.TestCase):
         self.assertIsNone(self.hook(session="c")[0])
 
     def test_timeout_is_silent_and_bounded(self):
-        FakeRecall.delay = 3.5
+        FakeRecall.delay = memory.RECALL_VECTOR_TIMEOUT_S + 1.5
         out, elapsed = self.hook()
         self.assertIsNone(out)
-        self.assertLess(elapsed, memory.RECALL_TIMEOUT_S + 1.0)
+        self.assertLess(elapsed, memory.RECALL_VECTOR_TIMEOUT_S + 1.0)
 
     def test_skipped_prompts_are_fast(self):
         self.hook()
@@ -562,7 +586,7 @@ class MemoryUploadTest(MemoryHookTest):
         with open(os.path.join(ROOT, ".claude-plugin", "plugin.json")) as f:
             manifest = json.load(f)
         self.assertNotIn("mcpServers", manifest)
-        self.assertEqual(sorted(manifest["userConfig"]), ["api_key", "exclude_paths", "save"])
+        self.assertEqual(sorted(manifest["userConfig"]), ["api_key", "exclude_paths", "recall", "save"])
         self.assertFalse(manifest["userConfig"]["api_key"].get("required"))
         self.assertTrue(manifest["userConfig"]["api_key"]["sensitive"])
         self.assertFalse(os.path.exists(os.path.join(ROOT, ".mcp.json")),

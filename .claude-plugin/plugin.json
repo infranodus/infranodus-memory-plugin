@@ -35,6 +35,12 @@
       "description": "both (the default: learnings about each project, and facts about clients, companies and cases, each in its own memory-<topic> graph), learnings, or memories.",
       "default": "both"
     },
+    "recall": {
+      "type": "string",
+      "title": "How learnings are matched to your prompt (optional)",
+      "description": "graph-vector (the default: through the relations in the memory graph, plus a similarity search when little matched, which can add a second or more), graph (the relations only, faster; nothing is recalled when nothing matches), or words (shared words only).",
+      "default": "graph-vector"
+    },
     "exclude_paths": {
       "type": "string",
       "title": "Folders to leave out (optional)",
