@@ -39,7 +39,8 @@ Grok ignores a hook's stdout, so for it the recall block is also written to
 
 The hook never slows Claude down or gets in its way (design doc, "Performance:
 never slow the agent down"): it does work only on the first prompt of a
-session, calls /api/v1/recall once with a 2 s timeout, and on any failure
+session, calls /api/v1/recall once with a 4 s timeout (2 s when the recall
+setting is not graph-vector, see recall_mode), and on any failure
 prints nothing and exits 0.
 
 Local state lives in ~/.infranodus/ (design doc, "Where memory state lives"):
@@ -47,6 +48,8 @@ Local state lives in ~/.infranodus/ (design doc, "Where memory state lives"):
                      "toldNoKey": [projects told once how to add a key],
                      "reported": {project: last session reported as saved}}
     sessions/<id>   one empty file per session that already had its recall
+    sessions/<id>.compacted   the session was compacted: its next prompt
+                    carries the "save learnings as you go" instruction again
     uploaded/<id>   the transcript line up to which the session was uploaded
     queue/*.json    uploads that failed, retried by the next worker
     timings.log     one line per hook run, rotated
@@ -397,6 +400,131 @@ def save_setting():
     return value if value in SAVE_OPTIONS else "both"
 
 
+PROPOSE_OPTIONS = ("off", "ask", "auto")
+PROPOSE_DEFAULT = "ask"
+PROPOSE_MAX_PER_PAUSE = 5
+
+
+def propose_setting():
+    """Saving learnings during a session, not only at its end: ask (the
+    default: the agent proposes statements and saves the approved ones),
+    auto (it saves them and says what it saved) or off."""
+    value = _setting(os.environ.get("CLAUDE_PLUGIN_OPTION_PROPOSE")).lower()
+    return value if value in PROPOSE_OPTIONS else PROPOSE_DEFAULT
+
+
+def propose_instruction(project):
+    """What the agent is told at the start of a session (and again after a
+    compaction) so it saves learnings as the work goes. "" when off."""
+    mode = propose_setting()
+    if mode == "off":
+        return ""
+    if mode == "ask":
+        at_pause = (
+            "At a pause, if anything is worth keeping, show the user at most %d "
+            "statements as a numbered list and ask which to save. Save the ones "
+            "they approve with the InfraNodus add_project_learnings tool "
+            '(project "%s", one type per statement, confirm: true). If the tool '
+            "answers that the project is not enabled, ask before enabling it. "
+            "Do not propose again what the user declined."
+        ) % (PROPOSE_MAX_PER_PAUSE, project)
+    else:
+        at_pause = (
+            "At a pause, if anything is worth keeping, save at most %d statements "
+            "with the InfraNodus add_project_learnings tool "
+            '(project "%s", one type per statement, confirm: true), then tell the '
+            "user in one line how many were saved and list them, so they can ask "
+            "you to remove any. If the tool answers that the project is not "
+            "enabled, save nothing and say so once."
+        ) % (PROPOSE_MAX_PER_PAUSE, project)
+    return "\n".join(
+        [
+            "[infranodus-memory] Saving learnings during this session (project: %s)." % project,
+            "While you work, note durable facts about how to work in this project that "
+            "a few reads of the code would not show: where something lives, a trap, a "
+            "convention, a decision with its reason, a workflow, an open question. Only "
+            "what this session verified. Nothing about the user, no secrets, "
+            "credentials or host names.",
+            "Hold them until a natural pause: a task is finished, a commit is about to "
+            "be made, or the user changes subject. Never interrupt work in progress, "
+            "and bring them up at most once per pause.",
+            at_pause,
+            "Each statement: one learning, at most two sentences and 400 characters, "
+            "with every important thing it names as a [[wikilink]] (at least two).",
+            "Leave out what is already saved or already in the recalled memory. Having "
+            "nothing to save is normal: then say nothing about it. If no InfraNodus "
+            "tool is connected, skip all of this silently.",
+        ]
+    )
+
+
+def _session_marker(session_id, suffix=""):
+    safe = "".join(c for c in (session_id or "") if c.isalnum() or c in "-_")[:80]
+    return os.path.join(home_dir(), "sessions", (safe or "unknown") + suffix)
+
+
+COMPACTED_SUFFIX = ".compacted"
+
+
+def mark_compacted(session_id):
+    """A compaction can drop the instruction from the agent's context: note
+    it, so the next prompt of the session carries the instruction again."""
+    try:
+        os.makedirs(os.path.dirname(_session_marker(session_id)), exist_ok=True)
+        open(_session_marker(session_id, COMPACTED_SUFFIX), "w").close()
+    except OSError:
+        pass
+
+
+def take_compacted(session_id):
+    try:
+        os.remove(_session_marker(session_id, COMPACTED_SUFFIX))
+        return True
+    except OSError:
+        return False
+
+
+def session_started_at(session_id):
+    """When the session's first prompt ran (ISO 8601, UTC), or None."""
+    try:
+        started = os.path.getmtime(_session_marker(session_id))
+    except OSError:
+        return None
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started))
+
+
+RECALL_MODES = ("words", "graph", "graph-vector")
+RECALL_DEFAULT = "graph-vector"
+# graph-vector embeds the learnings on the server when the prompt matched
+# little in the graph, which takes about 1.5 s on 300 learnings.
+RECALL_VECTOR_TIMEOUT_S = 4.0
+
+
+def recall_mode():
+    """How the server matches learnings to the prompt: graph-vector (the
+    default: GraphRAG through the graph's edges, with a vector-search
+    fallback when little matched), graph (without the fallback, faster) or
+    words (shared words and entities).
+    The recall setting picks it; INFRANODUS_RECALL_MODE, when set to one of
+    the three, comes first (for clients without a settings screen)."""
+    for value in (
+        os.environ.get("INFRANODUS_RECALL_MODE"),
+        os.environ.get("CLAUDE_PLUGIN_OPTION_RECALL"),
+    ):
+        mode = _setting(value).lower()
+        if mode in RECALL_MODES:
+            return mode
+    return RECALL_DEFAULT
+
+
+def recall_body(project, prompt):
+    return {"project": project, "prompt": prompt, "client": CLIENT, "mode": recall_mode()}
+
+
+def recall_timeout():
+    return RECALL_VECTOR_TIMEOUT_S if recall_mode() == "graph-vector" else RECALL_TIMEOUT_S
+
+
 def post(base, key, path, body, timeout):
     """Returns (status, json body or None). Raises on network errors."""
     import urllib.error
@@ -435,8 +563,22 @@ def no_key_notice(project):
     )
 
 
+def _with_context(output, text):
+    """Adds text to what the hook hands the agent, after what is there."""
+    if not text:
+        return output
+    specific = output.setdefault(
+        "hookSpecificOutput", {"hookEventName": "UserPromptSubmit", "additionalContext": ""}
+    )
+    specific["additionalContext"] = "\n\n".join(
+        part for part in (specific["additionalContext"], text) if part
+    )
+    return output
+
+
 def hook_prompt(event):
-    """Returns the hook's JSON output (dict) or None for no output."""
+    """Returns the hook's JSON output (dict) or None for no output. The
+    dict's "outcome" is for the timings log and is not part of the output."""
     settings = load_settings()
     project = active_project(event.get("cwd") or os.getcwd(), settings)
     if not project:
@@ -444,7 +586,17 @@ def hook_prompt(event):
     if (event.get("prompt") or "").lstrip().startswith("/" + COMMAND_PREFIX):
         return None  # one of the plugin's commands: hook-command answers it
     if not first_prompt_of_session(event.get("session_id")):
+        if take_compacted(event.get("session_id")):
+            again = _with_context({}, propose_instruction(project))
+            return dict(again, outcome="instructed") if again else None
         return None
+
+    instruction = propose_instruction(project)
+    instructed = lambda output: (
+        dict(_with_context(output, instruction), outcome="instructed")
+        if instruction
+        else output or None
+    )
 
     key, base = api_settings()
     if not key:
@@ -452,17 +604,22 @@ def hook_prompt(event):
         # on, then stay silent. A key that is set but may not be sent to the
         # configured address says nothing here (status explains it).
         if plugin_key() or listed(settings, "toldNoKey", project):
-            return None
+            return instructed({})
         set_listed(settings, "toldNoKey", project, True)
         save_settings(settings)
-        return {"systemMessage": no_key_notice(project)}
-    status, body = post(
-        base,
-        key,
-        "/recall",
-        {"project": project, "prompt": event.get("prompt") or "", "client": CLIENT},
-        RECALL_TIMEOUT_S,
-    )
+        return instructed({"systemMessage": no_key_notice(project)})
+    try:
+        status, body = post(
+            base,
+            key,
+            "/recall",
+            recall_body(project, event.get("prompt") or ""),
+            recall_timeout(),
+        )
+    except Exception:
+        if not instruction:
+            raise
+        return instructed({})  # recall failed: the instruction still goes out
     cwd = event.get("cwd") or os.getcwd()
 
     output = {}
@@ -474,9 +631,9 @@ def hook_prompt(event):
                 "InfraNodus memory: the API key was rejected, so memory is "
                 "inactive. Update it with /plugin (infranodus-memory > Configure)."
             )
-        return output or None
+        return instructed(output)
     if status != 200 or not isinstance(body, dict):
-        return None
+        return instructed({})
     if settings.get("keyWarned"):
         settings.pop("keyWarned", None)
         save_settings(settings)
@@ -487,11 +644,15 @@ def hook_prompt(event):
             "hookEventName": "UserPromptSubmit",
             "additionalContext": block,
         }
+        output["outcome"] = "recalled"
         if CLIENT == "grok":
             try:
                 write_grok_rules(cwd, block)
             except OSError:
                 pass
+    _with_context(output, instruction)
+    if instruction:
+        output.setdefault("outcome", "instructed")
     lines = []
     if not listed(settings, "told", project):
         set_listed(settings, "told", project, True)
@@ -527,7 +688,14 @@ def hook_flush(event):
     if os.environ.get("INFRANODUS_MEMORY_DISABLE_CAPTURE") == "1":
         return
     cwd = event.get("cwd") or os.getcwd()
-    if not active_project(cwd, load_settings()) or not api_settings()[0]:
+    project = active_project(cwd, load_settings())
+    if (
+        project
+        and event.get("hook_event_name") == "PreCompact"
+        and propose_setting() != "off"
+    ):
+        mark_compacted(event.get("session_id"))
+    if not project or not api_settings()[0]:
         return
     transcript = event.get("transcript_path") or ""
     if not transcript or not os.path.isfile(transcript):
@@ -573,6 +741,11 @@ def _upload(base, key, item):
                 "sessionId": item["sessionId"],
                 "client": CLIENT,
                 "save": item.get("save") or "both",
+                **(
+                    {"sessionStartedAt": item["sessionStartedAt"]}
+                    if item.get("sessionStartedAt")
+                    else {}
+                ),
             },
             INGEST_TIMEOUT_S,
         )
@@ -651,6 +824,9 @@ def ingest_worker(transcript, session_id, cwd, event_name):
             "excerpt": text,
             "sessionId": session_id,
             "save": save_setting(),
+            # So the server does not count what the agent saved during the
+            # session a second time when the upload finds it again
+            "sessionStartedAt": session_started_at(session_id),
         }
         outcome = _upload(base, key, item)
         if outcome == "retry":
@@ -911,6 +1087,13 @@ def status_text(project, settings):
         "Last upload: %s" % (upload or "none yet"),
         "Client: %s" % CLIENT,
         "Saves: %s" % save_setting(),
+        "Recall: %s" % recall_mode(),
+        "During a session: %s"
+        % {
+            "off": "nothing is saved until it ends",
+            "ask": "the agent proposes learnings at pauses and saves the ones you approve",
+            "auto": "the agent saves learnings at pauses and says what it saved",
+        }[propose_setting()],
     ]
     if base != DEFAULT_API_BASE:
         lines.append("API address: %s" % base)
@@ -943,7 +1126,7 @@ def recall_now(project, query):
         try:
             status, body = post(
                 base, key, "/recall",
-                {"project": project, "prompt": query, "client": CLIENT},
+                recall_body(project, query),
                 COMMAND_TIMEOUT_S,
             )
         except Exception as error:
@@ -1081,8 +1264,8 @@ def main():
             project = project_for(event.get("cwd") or os.getcwd())
             result = hook_prompt(event)
             if result:
+                outcome = result.pop("outcome", "notice")
                 sys.stdout.write(json.dumps(result))
-                outcome = "recalled" if result.get("hookSpecificOutput") else "notice"
         except Exception as error:  # never block or disturb the prompt
             outcome = "error:%s" % type(error).__name__
         log_timing("prompt", project, started, outcome)

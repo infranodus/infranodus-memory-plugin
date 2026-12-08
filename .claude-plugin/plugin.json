@@ -1,6 +1,6 @@
 {
   "name": "infranodus-memory",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "InfraNodus Graph Memory: memory for Claude Code, stored as a knowledge graph in your InfraNodus account. Its commands recall, save, optimize and consolidate what was learned about a project through your InfraNodus connector. With an optional API key it also works by itself: at the end of a session it saves what was learned, and at the first prompt of the next one it recalls it, plus a gap the memory doesn't cover yet. Recall is GraphRAG: it follows the graph's links between concepts by hop distance instead of matching text. /infranodus-memory:off stops it for one project.",
   "author": {
     "name": "InfraNodus",
@@ -34,6 +34,18 @@
       "title": "What to save (optional)",
       "description": "both (the default: learnings about each project, and facts about clients, companies and cases, each in its own memory-<topic> graph), learnings, or memories.",
       "default": "both"
+    },
+    "recall": {
+      "type": "string",
+      "title": "How learnings are matched to your prompt (optional)",
+      "description": "graph-vector (the default: through the relations in the memory graph, plus a similarity search when little matched, which can add a second or more), graph (the relations only, faster; nothing is recalled when nothing matches), or words (shared words only).",
+      "default": "graph-vector"
+    },
+    "propose": {
+      "type": "string",
+      "title": "Save learnings during a session (optional)",
+      "description": "ask (the default: at pauses in the work the agent proposes up to five learnings and saves the ones you approve), auto (it saves them and tells you what it saved), or off (learnings are saved only when a session ends). Uses your InfraNodus connector.",
+      "default": "ask"
     },
     "exclude_paths": {
       "type": "string",

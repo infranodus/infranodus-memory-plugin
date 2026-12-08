@@ -147,6 +147,19 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
 - `save` (optional): what sessions save. `both` (the default), `learnings`
   (how to work in each project) or `memories` (facts about clients,
   companies, cases, each in its own `memory-<topic>` graph).
+- `recall` (optional): how learnings are matched to your first prompt.
+  `graph-vector` (the default: GraphRAG through the graph's relations and
+  two hops, plus a similarity search when the prompt matched fewer than
+  three learnings directly; the hook waits up to 4 s for it), `graph` (the
+  relations only: faster, a 2 s wait, and nothing is recalled when nothing
+  matches) or `words` (shared words and entities).
+- `propose` (optional): saving learnings while you work, not only when the
+  session ends. `ask` (the default: at a pause in the work, such as a
+  finished task or before a commit, Claude proposes up to five learnings
+  and saves the ones you approve), `auto` (it saves them and tells you what
+  it saved) or `off` (learnings are saved only when the session ends). It works through your InfraNodus connector, with or
+  without an API key. What was saved this way is not counted a second time
+  when the session is uploaded at its end.
 - `exclude_paths` (optional): folders where memory never runs, e.g.
   `~/clients/*, ~/private`.
 - `~/.infranodus/memory.json`: the projects turned off and the projects you
@@ -172,6 +185,9 @@ For a local InfraNodus server, start Claude Code with
 `INFRANODUS_API_BASE=http://localhost:3000/api/v1` in the shell and set the
 key in `/plugin`. The key is only sent to infranodus.com or to a server on
 this machine; any other address is refused.
+
+`INFRANODUS_RECALL_MODE` (`graph`, `graph-vector` or `words`) comes before the
+`recall` setting, for clients without a settings screen.
 
 - Build plan and tasks: `docs/plan.md` and `docs/todo/` in the
   [repository](https://github.com/infranodus/infranodus-memory-plugin)
