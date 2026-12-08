@@ -97,6 +97,8 @@ class MemoryHookTest(unittest.TestCase):
             INFRANODUS_TRANSCRIPTS=os.path.join(self.tmp, "projects"),
             CLAUDE_PLUGIN_OPTION_API_KEY="k123",
             INFRANODUS_API_BASE=self.base,
+            # Off, so that the recall tests see the recall output alone.
+            CLAUDE_PLUGIN_OPTION_PROPOSE="off",
         )
         self.env.pop("INFRANODUS_MEMORY_DISABLE", None)
 
@@ -169,6 +171,69 @@ class MemoryHookTest(unittest.TestCase):
         self.assertIn("additionalContext", next_session["hookSpecificOutput"])
         self.assertNotIn("systemMessage", next_session)
         self.assertEqual(len(FakeRecall.calls), 2)
+
+    def test_propose_setting_adds_the_instruction_after_the_recall_block(self):
+        plain, _ = self.hook()
+        self.assertEqual(plain["hookSpecificOutput"]["additionalContext"], BLOCK)
+
+        ask, _ = self.hook(session="s2", env=dict(self.env, CLAUDE_PLUGIN_OPTION_PROPOSE="ask"))
+        context = ask["hookSpecificOutput"]["additionalContext"]
+        self.assertTrue(context.startswith(BLOCK + "\n\n[infranodus-memory] Saving learnings"))
+        self.assertIn('project "demo-repo"', context)
+        self.assertIn("ask which to save", context)
+        self.assertIn("at most 5 statements", context)
+        self.assertIn("natural pause", context)
+
+        auto, _ = self.hook(session="s3", env=dict(self.env, CLAUDE_PLUGIN_OPTION_PROPOSE="auto"))
+        context = auto["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("tell the user in one line", context)
+        self.assertNotIn("ask which to save", context)
+
+        for session, value in (("s4", "yes"), ("s5", None)):
+            env = dict(self.env, CLAUDE_PLUGIN_OPTION_PROPOSE=value or "")
+            if value is None:
+                env.pop("CLAUDE_PLUGIN_OPTION_PROPOSE")
+            default, _ = self.hook(session=session, env=env)
+            self.assertIn(
+                "ask which to save", default["hookSpecificOutput"]["additionalContext"]
+            )
+
+    def test_the_instruction_needs_no_key_and_survives_a_failed_recall(self):
+        env = dict(self.env, CLAUDE_PLUGIN_OPTION_PROPOSE="ask")
+        no_key = dict(env)
+        no_key.pop("CLAUDE_PLUGIN_OPTION_API_KEY")
+        out, _ = self.hook(env=no_key)
+        self.assertIn("Saving learnings", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("add an API key", out["systemMessage"])
+        self.assertEqual(FakeRecall.calls, [], "nothing is sent without a key")
+
+        FakeRecall.status = 500
+        failed, _ = self.hook(session="s2", env=env)
+        context = failed["hookSpecificOutput"]["additionalContext"]
+        self.assertTrue(context.startswith("[infranodus-memory] Saving learnings"))
+
+    def test_the_instruction_comes_again_once_after_a_compaction(self):
+        env = dict(self.env, CLAUDE_PLUGIN_OPTION_PROPOSE="ask")
+        self.hook(env=env)
+        later, _ = self.hook(env=env)
+        self.assertIsNone(later)
+
+        event = {"session_id": "s1", "cwd": self.repo, "hook_event_name": "PreCompact"}
+        subprocess.run([sys.executable, SCRIPT, "hook-flush"], input=json.dumps(event),
+                       capture_output=True, text=True, env=env, timeout=10)
+        calls = len(FakeRecall.calls)
+        again, _ = self.hook(env=env)
+        context = again["hookSpecificOutput"]["additionalContext"]
+        self.assertTrue(context.startswith("[infranodus-memory] Saving learnings"))
+        self.assertEqual(len(FakeRecall.calls), calls, "no second recall")
+        once, _ = self.hook(env=env)
+        self.assertIsNone(once)
+
+        # Off: a compaction leaves nothing behind
+        subprocess.run([sys.executable, SCRIPT, "hook-flush"], input=json.dumps(event),
+                       capture_output=True, text=True, env=self.env, timeout=10)
+        quiet, _ = self.hook()
+        self.assertIsNone(quiet)
 
     def test_recall_mode_is_graph_vector_unless_set_and_only_it_waits_longer(self):
         setting = "CLAUDE_PLUGIN_OPTION_RECALL"
@@ -328,6 +393,18 @@ class MemoryUploadTest(MemoryHookTest):
         self.assertIn("COMMANDS RUN", body["excerpt"])
         self.assertIn("npm test -- --grep parser0", body["excerpt"])
         self.assertNotIn("abcdef0123456789", body["excerpt"], "secrets are redacted")
+
+    def test_the_upload_says_when_the_session_started(self):
+        path = self.transcript()
+        self.worker(path, session="unseen")
+        self.assertNotIn("sessionStartedAt", self.uploads()[0]["body"], "no first prompt seen")
+
+        os.makedirs(os.path.join(self.state, "sessions"), exist_ok=True)
+        marker = os.path.join(self.state, "sessions", "s1")
+        open(marker, "w").close()
+        os.utime(marker, (1765000000, 1765000000))
+        self.worker(path)
+        self.assertEqual(self.uploads()[1]["body"]["sessionStartedAt"], "2025-12-06T05:46:40Z")
 
     def test_each_upload_covers_only_new_lines(self):
         path = self.transcript()
@@ -586,7 +663,7 @@ class MemoryUploadTest(MemoryHookTest):
         with open(os.path.join(ROOT, ".claude-plugin", "plugin.json")) as f:
             manifest = json.load(f)
         self.assertNotIn("mcpServers", manifest)
-        self.assertEqual(sorted(manifest["userConfig"]), ["api_key", "exclude_paths", "recall", "save"])
+        self.assertEqual(sorted(manifest["userConfig"]), ["api_key", "exclude_paths", "propose", "recall", "save"])
         self.assertFalse(manifest["userConfig"]["api_key"].get("required"))
         self.assertTrue(manifest["userConfig"]["api_key"]["sensitive"])
         self.assertFalse(os.path.exists(os.path.join(ROOT, ".mcp.json")),
