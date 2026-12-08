@@ -153,6 +153,13 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
   three learnings directly; the hook waits up to 4 s for it), `graph` (the
   relations only: faster, a 2 s wait, and nothing is recalled when nothing
   matches) or `words` (shared words and entities).
+- `propose` (optional): saving learnings while you work, not only when the
+  session ends. `ask` (the default: at a pause in the work, such as a
+  finished task or before a commit, Claude proposes up to five learnings
+  and saves the ones you approve), `auto` (it saves them and tells you what
+  it saved) or `off` (learnings are saved only when the session ends). It works through your InfraNodus connector, with or
+  without an API key. What was saved this way is not counted a second time
+  when the session is uploaded at its end.
 - `exclude_paths` (optional): folders where memory never runs, e.g.
   `~/clients/*, ~/private`.
 - `~/.infranodus/memory.json`: the projects turned off and the projects you

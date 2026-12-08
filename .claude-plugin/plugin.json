@@ -41,6 +41,12 @@
       "description": "graph-vector (the default: through the relations in the memory graph, plus a similarity search when little matched, which can add a second or more), graph (the relations only, faster; nothing is recalled when nothing matches), or words (shared words only).",
       "default": "graph-vector"
     },
+    "propose": {
+      "type": "string",
+      "title": "Save learnings during a session (optional)",
+      "description": "ask (the default: at pauses in the work the agent proposes up to five learnings and saves the ones you approve), auto (it saves them and tells you what it saved), or off (learnings are saved only when a session ends). Uses your InfraNodus connector.",
+      "default": "ask"
+    },
     "exclude_paths": {
       "type": "string",
       "title": "Folders to leave out (optional)",
