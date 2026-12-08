@@ -148,11 +148,11 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
   (how to work in each project) or `memories` (facts about clients,
   companies, cases, each in its own `memory-<topic>` graph).
 - `recall` (optional): how learnings are matched to your first prompt.
-  `graph` (the default: GraphRAG through the graph's relations and two
-  hops; nothing is recalled when nothing matches), `graph-vector` (the same,
-  plus a similarity search when the prompt matched fewer than three
-  learnings directly; better on plain-language prompts, and the hook then
-  waits up to 4 s instead of 2 s) or `words` (shared words and entities).
+  `graph-vector` (the default: GraphRAG through the graph's relations and
+  two hops, plus a similarity search when the prompt matched fewer than
+  three learnings directly; the hook waits up to 4 s for it), `graph` (the
+  relations only: faster, a 2 s wait, and nothing is recalled when nothing
+  matches) or `words` (shared words and entities).
 - `propose` (optional): saving learnings while you work, not only when the
   session ends. `ask` (the default: at a pause in the work, such as a
   finished task or before a commit, Claude proposes up to five learnings

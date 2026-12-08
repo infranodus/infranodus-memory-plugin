@@ -235,29 +235,29 @@ class MemoryHookTest(unittest.TestCase):
         quiet, _ = self.hook()
         self.assertIsNone(quiet)
 
-    def test_recall_mode_is_graph_unless_set_and_graph_vector_may_wait_longer(self):
+    def test_recall_mode_is_graph_vector_unless_set_and_only_it_waits_longer(self):
         setting = "CLAUDE_PLUGIN_OPTION_RECALL"
         cases = [
-            ({}, "graph"),
-            ({setting: "graph-vector"}, "graph-vector"),
+            ({}, "graph-vector"),
+            ({setting: "graph"}, "graph"),
             ({setting: "words"}, "words"),
-            ({setting: "nonsense"}, "graph"),
-            ({setting: "words", "INFRANODUS_RECALL_MODE": "graph-vector"}, "graph-vector"),
+            ({setting: "nonsense"}, "graph-vector"),
+            ({setting: "words", "INFRANODUS_RECALL_MODE": "graph"}, "graph"),
             ({setting: "words", "INFRANODUS_RECALL_MODE": "nonsense"}, "words"),
         ]
         for index, (extra, expected) in enumerate(cases):
             self.hook(session="m%d" % index, env=dict(self.env, **extra))
             self.assertEqual(FakeRecall.calls[index]["body"]["mode"], expected, extra)
-        self.assertIn("Recall: graph", self.command("status"))
+        self.assertIn("Recall: graph-vector", self.command("status"))
 
-        # Slower than the 2 s limit: dropped by default, kept in graph-vector
+        # Slower than the 2 s limit: kept by default, dropped in graph
         FakeRecall.delay = memory.RECALL_TIMEOUT_S + 0.5
-        dropped, _ = self.hook(session="s4")
-        self.assertIsNone(dropped)
-        kept, _ = self.hook(
-            session="s5", env=dict(self.env, CLAUDE_PLUGIN_OPTION_RECALL="graph-vector")
-        )
+        kept, _ = self.hook(session="s4")
         self.assertEqual(kept["hookSpecificOutput"]["additionalContext"], BLOCK)
+        dropped, _ = self.hook(
+            session="s5", env=dict(self.env, CLAUDE_PLUGIN_OPTION_RECALL="graph")
+        )
+        self.assertIsNone(dropped)
 
     def test_off_sends_nothing_and_on_restores(self):
         self.assertIn("now off for demo-repo", self.command("off"))
@@ -327,10 +327,10 @@ class MemoryHookTest(unittest.TestCase):
         self.assertIsNone(self.hook(session="c")[0])
 
     def test_timeout_is_silent_and_bounded(self):
-        FakeRecall.delay = 3.5
+        FakeRecall.delay = memory.RECALL_VECTOR_TIMEOUT_S + 1.5
         out, elapsed = self.hook()
         self.assertIsNone(out)
-        self.assertLess(elapsed, memory.RECALL_TIMEOUT_S + 1.0)
+        self.assertLess(elapsed, memory.RECALL_VECTOR_TIMEOUT_S + 1.0)
 
     def test_skipped_prompts_are_fast(self):
         self.hook()
