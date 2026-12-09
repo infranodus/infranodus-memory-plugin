@@ -28,6 +28,7 @@ class FakeRecall(BaseHTTPRequestHandler):
     delay = 0.0
     saved = None
     ingest_status = 202
+    file_learnings = None
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
@@ -52,9 +53,19 @@ class FakeRecall(BaseHTTPRequestHandler):
         elif self.path.endswith("/memory/forget"):
             payload = {"forgotten": 3, "sessionId": "s0"}
         elif status == 200:
-            payload = {"block": BLOCK, "graphUrl": "https://infranodus.com/u/learn-demo/edit", "items": [1]}
+            payload = {
+                "block": BLOCK,
+                "graphUrl": "https://infranodus.com/u/learn-demo/edit",
+                "items": [{"kind": "learning", "type": "trap", "text": "x"}],
+                "mode": "words" if body.get("mode") == "graph-vector" else body.get("mode"),
+                "timings": {"read": 3, "retrieve": 4},
+            }
+            if body.get("mode") == "graph-vector":
+                payload.update(requestedMode="graph-vector", fallback="timeout")
             if FakeRecall.saved:
                 payload["saved"] = FakeRecall.saved
+            if FakeRecall.file_learnings and body.get("files"):
+                payload["fileLearnings"] = FakeRecall.file_learnings
         else:
             payload = {"error": "nope"}
         data = json.dumps(payload).encode()
@@ -85,6 +96,7 @@ class MemoryHookTest(unittest.TestCase):
         FakeRecall.delay = 0.0
         FakeRecall.saved = None
         FakeRecall.ingest_status = 202
+        FakeRecall.file_learnings = None
         self.tmp = tempfile.mkdtemp(dir=os.path.expanduser("~"), prefix=".imtest-")
         self.state = os.path.join(self.tmp, "state")
         self.repo = os.path.join(self.tmp, "work", "demo")
@@ -120,6 +132,34 @@ class MemoryHookTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         out = json.loads(result.stdout) if result.stdout.strip() else None
         return out, elapsed
+
+    def compact(self, session="s1", env=None):
+        event = {"session_id": session, "cwd": self.repo, "hook_event_name": "PreCompact"}
+        subprocess.run([sys.executable, SCRIPT, "hook-flush"], input=json.dumps(event),
+                       capture_output=True, text=True, env=env or self.env, timeout=10)
+
+    def open_file(self, path, session="s1", tool="Read", env=None):
+        event = {
+            "session_id": session,
+            "cwd": self.repo,
+            "hook_event_name": "PostToolUse",
+            "tool_name": tool,
+            "tool_input": {"file_path": path},
+        }
+        result = subprocess.run(
+            [sys.executable, SCRIPT, "hook-file"], input=json.dumps(event),
+            capture_output=True, text=True, env=env or self.env, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        if not result.stdout.strip():
+            return None
+        out = json.loads(result.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "PostToolUse")
+        return out["additionalContext"]
+
+    def recall_log(self):
+        with open(os.path.join(self.state, "recalls.log"), encoding="utf-8") as f:
+            return [json.loads(line) for line in f]
 
     def command(self, name, cwd=None):
         result = subprocess.run(
@@ -218,22 +258,137 @@ class MemoryHookTest(unittest.TestCase):
         later, _ = self.hook(env=env)
         self.assertIsNone(later)
 
-        event = {"session_id": "s1", "cwd": self.repo, "hook_event_name": "PreCompact"}
-        subprocess.run([sys.executable, SCRIPT, "hook-flush"], input=json.dumps(event),
-                       capture_output=True, text=True, env=env, timeout=10)
-        calls = len(FakeRecall.calls)
-        again, _ = self.hook(env=env)
+        self.compact(env=env)
+        again, _ = self.hook(env=env, prompt="and the bundle?")
         context = again["hookSpecificOutput"]["additionalContext"]
-        self.assertTrue(context.startswith("[infranodus-memory] Saving learnings"))
-        self.assertEqual(len(FakeRecall.calls), calls, "no second recall")
+        self.assertTrue(context.startswith(BLOCK), "the memory is recalled again")
+        self.assertIn("[infranodus-memory] Saving learnings", context)
         once, _ = self.hook(env=env)
         self.assertIsNone(once)
 
-        # Off: a compaction leaves nothing behind
-        subprocess.run([sys.executable, SCRIPT, "hook-flush"], input=json.dumps(event),
-                       capture_output=True, text=True, env=self.env, timeout=10)
-        quiet, _ = self.hook()
-        self.assertIsNone(quiet)
+        # Without a key there is no recall: the instruction alone comes again
+        keyless = dict(env)
+        del keyless["CLAUDE_PLUGIN_OPTION_API_KEY"]
+        self.compact(env=keyless)
+        alone, _ = self.hook(env=keyless)
+        self.assertTrue(
+            alone["hookSpecificOutput"]["additionalContext"].startswith(
+                "[infranodus-memory] Saving learnings"
+            )
+        )
+        self.assertNotIn("systemMessage", alone)
+
+    def test_a_compaction_recalls_again_for_the_next_prompt(self):
+        FakeRecall.saved = {"sessionId": "s0", "count": 2}
+        first, _ = self.hook()
+        self.assertIn("systemMessage", first)
+        self.compact()
+        again, _ = self.hook(prompt="where is the bundle written?")
+        self.assertEqual(again["hookSpecificOutput"]["additionalContext"], BLOCK)
+        self.assertNotIn("systemMessage", again, "the once-only lines are not repeated")
+        self.assertEqual(FakeRecall.calls[-1]["body"]["prompt"], "where is the bundle written?")
+        once, _ = self.hook()
+        self.assertIsNone(once)
+        self.assertEqual(len(FakeRecall.calls), 2)
+        self.assertEqual([e["trigger"] for e in self.recall_log()], ["first", "compacted"])
+
+    def test_the_recall_says_how_long_it_waits_and_is_logged(self):
+        self.hook(prompt="how do I run the tests " + "x" * 400)
+        self.hook(session="s2", env=dict(self.env, CLAUDE_PLUGIN_OPTION_RECALL="graph"))
+        FakeRecall.status = 500
+        self.hook(session="s3")
+        bodies = [c["body"] for c in FakeRecall.calls]
+        self.assertEqual(bodies[0]["waitMs"], int(memory.RECALL_VECTOR_TIMEOUT_S * 1000))
+        self.assertEqual(bodies[1]["waitMs"], int(memory.RECALL_TIMEOUT_S * 1000))
+        self.assertTrue(bodies[0]["files"])
+
+        slow, quick, failed = self.recall_log()
+        self.assertEqual(slow["project"], "demo-repo")
+        self.assertEqual(slow["session"], "s1")
+        self.assertEqual(slow["requested"], "graph-vector")
+        self.assertEqual(slow["mode"], "words")
+        self.assertEqual(slow["fallback"], "timeout")
+        self.assertEqual(slow["serverMs"], {"read": 3, "retrieve": 4})
+        self.assertEqual((slow["count"], slow["items"]), (1, ["x"]))
+        self.assertEqual(len(slow["prompt"]), memory.RECALL_LOG_PROMPT_CHARS)
+        self.assertEqual(quick["mode"], "graph")
+        self.assertNotIn("fallback", quick)
+        self.assertEqual(failed["failed"], "status 500")
+        self.assertIn("Recall log: ", self.command("status"))
+
+    # --- learnings by file ------------------------------------------------
+
+    FILE_LEARNINGS = {
+        "statements": [
+            {"type": "trap", "text": "x"},
+            {"type": "location", "text": "The recall handler lives in routes/memory.js"},
+            {"text": "Ranking is in lib/memory/core.js, called from routes/memory.js"},
+            {"type": "convention", "text": "Every index.js re-exports its folder"},
+        ],
+        "byFile": {
+            "routes/memory.js": [0, 1, 2],
+            "lib/memory/core.js": [2],
+            "index.js": [3],
+        },
+    }
+
+    def test_opening_a_file_gives_the_learnings_that_name_it_once(self):
+        FakeRecall.file_learnings = self.FILE_LEARNINGS
+        self.hook()
+        calls = len(FakeRecall.calls)
+        path = os.path.join(self.repo, "routes", "memory.js")
+        context = self.open_file(path)
+        self.assertEqual(
+            context.split("\n"),
+            [
+                "[infranodus-memory] Learnings in project memory that name routes/memory.js:",
+                "- [learning: location] The recall handler lives in routes/memory.js",
+                "- [learning] Ranking is in lib/memory/core.js, called from routes/memory.js",
+            ],
+            "what the recall block already held is left out",
+        )
+        self.assertIsNone(self.open_file(path, tool="Edit"), "a file is answered once")
+        self.assertIsNone(
+            self.open_file(os.path.join(self.repo, "lib", "memory", "core.js")),
+            "a learning is shown once",
+        )
+        self.assertIsNone(self.open_file(os.path.join(self.repo, "other", "memory.js")))
+        self.assertIsNone(self.open_file(os.path.join(self.repo, "lib", "index.js")))
+        self.assertIsNone(self.open_file(path, session="s9"), "a session without a recall")
+        self.assertEqual(len(FakeRecall.calls), calls, "no call when a file is opened")
+        entry = self.recall_log()[-1]
+        self.assertEqual((entry["trigger"], entry["file"], entry["count"]),
+                         ("file", "routes/memory.js", 2))
+
+        # After a compaction the agent has lost them: they come again
+        self.compact()
+        self.assertEqual(len(self.open_file(path).split("\n")), 4)
+
+    def test_opening_files_is_silent_when_memory_is_off_or_has_no_file_map(self):
+        self.hook()
+        path = os.path.join(self.repo, "routes", "memory.js")
+        self.assertIsNone(self.open_file(path), "the recall had no file map")
+
+        FakeRecall.file_learnings = self.FILE_LEARNINGS
+        self.hook(session="s2")
+        self.command("off")
+        self.assertIsNone(self.open_file(path, session="s2"))
+        self.command("on")
+        self.assertIsNotNone(self.open_file(path, session="s2"))
+
+    def test_a_long_session_gets_learnings_for_a_limited_number_of_files(self):
+        count = memory.FILE_RECALL_MAX_PER_SESSION + 2
+        FakeRecall.file_learnings = {
+            "statements": [{"text": "note %d" % i} for i in range(count)],
+            "byFile": {"f%d.py" % i: [i] for i in range(count)},
+        }
+        self.hook()
+        answered = [
+            self.open_file(os.path.join(self.repo, "f%d.py" % i)) for i in range(count)
+        ]
+        self.assertEqual(
+            sum(1 for a in answered if a), memory.FILE_RECALL_MAX_PER_SESSION
+        )
 
     def test_recall_mode_is_graph_vector_unless_set_and_only_it_waits_longer(self):
         setting = "CLAUDE_PLUGIN_OPTION_RECALL"

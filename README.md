@@ -92,6 +92,12 @@ With an API key set:
   one gap the memory doesn't cover. Up to two of the five are learnings a
   dream marked `core`, given whatever the prompt is. Later prompts send
   nothing.
+- **After a compaction**, the next prompt gets a recall again, for that
+  prompt, because a compaction drops what was recalled before.
+- **When Claude reads or edits a file that learnings name**, it is given up
+  to 3 of them, once per file and at most 15 files a session. Nothing is sent
+  at that moment: the first prompt's recall brings the list of files the
+  project's learnings name, and it is kept on your machine for the session.
 - **At the end of a session** (and before a compaction), it trims what
   happened (your prompts, Claude's final answers, failed tool calls, files
   edited, commands that worked; secrets and `<private>…</private>` text
@@ -103,8 +109,10 @@ With an API key set:
   undo)."
 - **The first time in a project**, it tells you once: "InfraNodus memory is on
   for `<project>` → graph link."
-- **It never slows Claude down:** a 2 s limit on the one call; on any error
-  or timeout it does nothing and says nothing.
+- **It never slows Claude down:** a 2 s limit on the one call (4 s with the
+  default `graph-vector` recall), which the server is told, so it answers by
+  shared words in time when the graph search is slow; on any error or
+  timeout it does nothing and says nothing.
 - **Without an API key** none of the above runs and nothing is sent. The
   first prompt in a project says once: "InfraNodus memory: add an API key in
   /plugin to turn on automatic memory for `<project>`."
@@ -171,7 +179,14 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
 - `~/.infranodus/chats/<project>/`: for the chats graph, the digests of the
   current run and `state.json`, the statement and tags of every chat already
   in the graph.
+- `~/.infranodus/sessions/<id>.files.json`: for a session, the files the
+  project's learnings name, with those learnings.
 - `~/.infranodus/timings.log`: how long each hook run took.
+- `~/.infranodus/recalls.log`: one line per recall, to see what recall does:
+  what asked for it (first prompt, compaction, a file), the first 300
+  characters of the prompt, how the server answered (the mode, whether it
+  fell back to shared words, its timings) and the start of each learning
+  given. It stays on your machine.
 
 ## Development
 

@@ -4,6 +4,9 @@
 Standard library only, so it starts fast and needs nothing installed.
 
     memory.py hook-prompt     UserPromptSubmit hook (stdin: the hook JSON)
+    memory.py hook-file       PostToolUse hook on Read / Edit / Write (stdin:
+                              the hook JSON): the learnings that name the
+                              opened file, from the session's local copy
     memory.py hook-flush      PreCompact / SessionEnd hook (stdin: the hook
                               JSON): starts the upload worker and returns
     memory.py hook-command    UserPromptExpansion hook (stdin: the hook JSON):
@@ -39,9 +42,10 @@ Grok ignores a hook's stdout, so for it the recall block is also written to
 
 The hook never slows Claude down or gets in its way (design doc, "Performance:
 never slow the agent down"): it does work only on the first prompt of a
-session, calls /api/v1/recall once with a 4 s timeout (2 s when the recall
-setting is not graph-vector, see recall_mode), and on any failure
-prints nothing and exits 0.
+session and on the first one after a compaction, calls /api/v1/recall once
+with a 4 s timeout (2 s when the recall setting is not graph-vector, see
+recall_mode), and on any failure prints nothing and exits 0. The file hook
+makes no call at all: it reads the file map that recall left on disk.
 
 Local state lives in ~/.infranodus/ (design doc, "Where memory state lives"):
     memory.json     {"off": [projects], "told": [projects], "keyWarned": bool,
@@ -49,10 +53,15 @@ Local state lives in ~/.infranodus/ (design doc, "Where memory state lives"):
                      "reported": {project: last session reported as saved}}
     sessions/<id>   one empty file per session that already had its recall
     sessions/<id>.compacted   the session was compacted: its next prompt
-                    carries the "save learnings as you go" instruction again
+                    gets a recall again, and the "save learnings as you go"
+                    instruction
+    sessions/<id>.files.json  the files the project's learnings name, with
+                    those learnings, and what this session was already shown
     uploaded/<id>   the transcript line up to which the session was uploaded
     queue/*.json    uploads that failed, retried by the next worker
     timings.log     one line per hook run, rotated
+    recalls.log     one JSON line per recall: what asked for it, how the
+                    server answered and what the agent was given, rotated
 The server stores no on/off state: a project listed in "off" is skipped here
 before anything is sent.
 """
@@ -77,6 +86,9 @@ QUEUE_MAX_AGE_S = 7 * 24 * 3600
 QUEUE_MAX_ITEMS = 20
 SESSION_MARKER_MAX_AGE_S = 7 * 24 * 3600
 TIMINGS_MAX_BYTES = 256 * 1024
+RECALLS_MAX_BYTES = 512 * 1024
+RECALL_LOG_PROMPT_CHARS = 300
+RECALL_LOG_ITEM_CHARS = 120
 PROJECT_MARKERS = (
     ".git",
     "package.json",
@@ -176,6 +188,37 @@ def log_timing(event, project, started, outcome):
                     outcome,
                 )
             )
+    except Exception:
+        pass
+
+
+def recalls_log_path():
+    return os.path.join(home_dir(), "recalls.log")
+
+
+def _clipped(text, limit):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def log_recall(trigger, project, session_id, started, **details):
+    """One JSON line per recall, so what recall does can be read back: what
+    asked for it (first prompt, compaction, a file), how the server answered
+    and what the agent was given. Stays on this machine."""
+    try:
+        path = recalls_log_path()
+        if os.path.exists(path) and os.path.getsize(path) > RECALLS_MAX_BYTES:
+            os.replace(path, path + ".1")
+        entry = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "trigger": trigger,
+            "project": project,
+            "session": session_id or "",
+            "ms": int((time.time() - started) * 1000),
+        }
+        entry.update({k: v for k, v in details.items() if v not in (None, "", [])})
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception:
         pass
 
@@ -467,8 +510,9 @@ COMPACTED_SUFFIX = ".compacted"
 
 
 def mark_compacted(session_id):
-    """A compaction can drop the instruction from the agent's context: note
-    it, so the next prompt of the session carries the instruction again."""
+    """A compaction can drop the recalled memory and the instruction from
+    the agent's context: note it, so the next prompt of the session gets
+    both again."""
     try:
         os.makedirs(os.path.dirname(_session_marker(session_id)), exist_ok=True)
         open(_session_marker(session_id, COMPACTED_SUFFIX), "w").close()
@@ -517,8 +561,20 @@ def recall_mode():
     return RECALL_DEFAULT
 
 
-def recall_body(project, prompt):
-    return {"project": project, "prompt": prompt, "client": CLIENT, "mode": recall_mode()}
+def recall_body(project, prompt, timeout, files=False):
+    """`waitMs` tells the server how long this call waits, so it answers by
+    word ranking in time instead of being cut off. `files` asks for the map
+    of the files the learnings name (see hook_file)."""
+    body = {
+        "project": project,
+        "prompt": prompt,
+        "client": CLIENT,
+        "mode": recall_mode(),
+        "waitMs": int(timeout * 1000),
+    }
+    if files:
+        body["files"] = True
+    return body
 
 
 def recall_timeout():
@@ -585,11 +641,12 @@ def hook_prompt(event):
         return None
     if (event.get("prompt") or "").lstrip().startswith("/" + COMMAND_PREFIX):
         return None  # one of the plugin's commands: hook-command answers it
-    if not first_prompt_of_session(event.get("session_id")):
-        if take_compacted(event.get("session_id")):
-            again = _with_context({}, propose_instruction(project))
-            return dict(again, outcome="instructed") if again else None
+    session_id = event.get("session_id")
+    first = first_prompt_of_session(session_id)
+    if not first and not take_compacted(session_id):
         return None
+    trigger = "first" if first else "compacted"
+    started = time.time()
 
     instruction = propose_instruction(project)
     instructed = lambda output: (
@@ -603,20 +660,31 @@ def hook_prompt(event):
         # No key was set: say once per project how to turn automatic memory
         # on, then stay silent. A key that is set but may not be sent to the
         # configured address says nothing here (status explains it).
-        if plugin_key() or listed(settings, "toldNoKey", project):
+        if not first or plugin_key() or listed(settings, "toldNoKey", project):
             return instructed({})
         set_listed(settings, "toldNoKey", project, True)
         save_settings(settings)
         return instructed({"systemMessage": no_key_notice(project)})
+    prompt = event.get("prompt") or ""
+    logged = lambda **details: log_recall(
+        trigger,
+        project,
+        session_id,
+        started,
+        prompt=_clipped(prompt, RECALL_LOG_PROMPT_CHARS),
+        requested=recall_mode(),
+        **details
+    )
     try:
         status, body = post(
             base,
             key,
             "/recall",
-            recall_body(project, event.get("prompt") or ""),
+            recall_body(project, prompt, recall_timeout(), files=True),
             recall_timeout(),
         )
-    except Exception:
+    except Exception as error:
+        logged(failed=type(error).__name__)
         if not instruction:
             raise
         return instructed({})  # recall failed: the instruction still goes out
@@ -633,7 +701,18 @@ def hook_prompt(event):
             )
         return instructed(output)
     if status != 200 or not isinstance(body, dict):
+        logged(failed="status %s" % status)
         return instructed({})
+    items = [i for i in (body.get("items") or []) if isinstance(i, dict)]
+    logged(
+        mode=body.get("mode"),
+        fallback=body.get("fallback"),
+        serverMs=body.get("timings"),
+        count=len(items),
+        items=[_clipped(i.get("text"), RECALL_LOG_ITEM_CHARS) for i in items],
+        gap=body.get("gap"),
+    )
+    save_file_learnings(session_id, body.get("fileLearnings"), items)
     if settings.get("keyWarned"):
         settings.pop("keyWarned", None)
         save_settings(settings)
@@ -654,6 +733,8 @@ def hook_prompt(event):
     if instruction:
         output.setdefault("outcome", "instructed")
     lines = []
+    if not first:
+        return output or None
     if not listed(settings, "told", project):
         set_listed(settings, "told", project, True)
         url = body.get("graphUrl") or ""
@@ -678,6 +759,157 @@ def hook_prompt(event):
 
 
 # ---------------------------------------------------------------------------
+# Hook: a file is opened (PostToolUse on Read, Edit, Write)
+# ---------------------------------------------------------------------------
+
+FILES_SUFFIX = ".files.json"
+FILE_RECALL_ITEMS = 3
+FILE_RECALL_MAX_PER_SESSION = 15  # files, so a long session is not flooded
+
+
+def _load_file_learnings(session_id):
+    try:
+        with open(_session_marker(session_id, FILES_SUFFIX), encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(state, dict) or not isinstance(state.get("byFile"), dict):
+        return None
+    return state
+
+
+def _write_file_learnings(session_id, state):
+    path = _session_marker(session_id, FILES_SUFFIX)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    os.replace(tmp, path)
+
+
+def save_file_learnings(session_id, file_learnings, recalled):
+    """Keeps the recall's map of files to learnings for hook_file. What the
+    recall block already holds counts as shown."""
+    if not session_id or not isinstance(file_learnings, dict):
+        return
+    statements = file_learnings.get("statements")
+    by_file = file_learnings.get("byFile")
+    if not isinstance(statements, list) or not isinstance(by_file, dict) or not by_file:
+        return
+    in_block = [" ".join(str(i.get("text") or "").split()) for i in recalled]
+    shown = [
+        index
+        for index, statement in enumerate(statements)
+        if isinstance(statement, dict)
+        and statement.get("text")
+        # The map's texts are clipped by the server; the items are not
+        and any(text.startswith(statement["text"].rstrip("…")) for text in in_block)
+    ]
+    try:
+        _write_file_learnings(
+            session_id,
+            {"statements": statements, "byFile": by_file, "shown": shown, "opened": []},
+        )
+    except OSError:
+        pass
+
+
+def forget_shown_file_learnings(session_id):
+    """After a compaction the agent no longer has what it was shown."""
+    state = _load_file_learnings(session_id)
+    if not state:
+        return
+    state["shown"], state["opened"] = [], []
+    try:
+        _write_file_learnings(session_id, state)
+    except OSError:
+        pass
+
+
+def names_file(name, path):
+    """True when a learning's file name (`lib/graph.js`, `LazyGraph.jsx`) is
+    the opened path or its end. A bare `index.*` names too many files."""
+    if "/" not in name and name.startswith("index."):
+        return False
+    return path == name or path.endswith("/" + name)
+
+
+def hook_file(event):
+    """Returns the hook's JSON output (dict) with the learnings that name
+    the opened file, or None. No network: everything comes from the map the
+    session's recall saved. A file is answered once per session, and a
+    learning is shown once."""
+    session_id = event.get("session_id")
+    if not session_id or not os.path.exists(_session_marker(session_id, FILES_SUFFIX)):
+        return None
+    tool_input = event.get("tool_input")
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+    if not isinstance(path, str) or not path:
+        return None
+    path = path.replace(os.sep, "/")
+    state = _load_file_learnings(session_id)
+    if not state:
+        return None
+    opened = state.get("opened") or []
+    if path in opened or len(opened) >= FILE_RECALL_MAX_PER_SESSION:
+        return None
+    statements = state.get("statements") or []
+    shown = set(state.get("shown") or [])
+    names = sorted(
+        (n for n in state["byFile"] if names_file(n, path)), key=len, reverse=True
+    )
+    indexes = []
+    for name in names:
+        for index in state["byFile"][name]:
+            if (
+                isinstance(index, int)
+                and 0 <= index < len(statements)
+                and index not in shown
+                and index not in indexes
+            ):
+                indexes.append(index)
+    indexes = indexes[:FILE_RECALL_ITEMS]
+    if not indexes:
+        return None
+    cwd = event.get("cwd") or os.getcwd()
+    project = active_project(cwd, load_settings())
+    if not project:
+        return None
+    started = time.time()
+    state["opened"] = opened + [path]
+    state["shown"] = sorted(shown | set(indexes))
+    _write_file_learnings(session_id, state)
+
+    shown_path = path
+    root = cwd.replace(os.sep, "/").rstrip("/") + "/"
+    if path.startswith(root):
+        shown_path = path[len(root):]
+    lines = ["[infranodus-memory] Learnings in project memory that name %s:" % shown_path]
+    for index in indexes:
+        statement = statements[index] if isinstance(statements[index], dict) else {}
+        label = "learning: %s" % statement["type"] if statement.get("type") else "learning"
+        lines.append("- [%s] %s" % (label, statement.get("text") or ""))
+    log_recall(
+        "file",
+        project,
+        session_id,
+        started,
+        file=shown_path,
+        count=len(indexes),
+        items=[
+            _clipped((statements[i] or {}).get("text"), RECALL_LOG_ITEM_CHARS)
+            for i in indexes
+        ],
+    )
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": event.get("hook_event_name") or "PostToolUse",
+            "additionalContext": "\n".join(lines),
+        }
+    }
+
+
+# ---------------------------------------------------------------------------
 # Hook: session upload (PreCompact, SessionEnd)
 # ---------------------------------------------------------------------------
 
@@ -689,12 +921,9 @@ def hook_flush(event):
         return
     cwd = event.get("cwd") or os.getcwd()
     project = active_project(cwd, load_settings())
-    if (
-        project
-        and event.get("hook_event_name") == "PreCompact"
-        and propose_setting() != "off"
-    ):
+    if project and event.get("hook_event_name") == "PreCompact":
         mark_compacted(event.get("session_id"))
+        forget_shown_file_learnings(event.get("session_id"))
     if not project or not api_settings()[0]:
         return
     transcript = event.get("transcript_path") or ""
@@ -1071,7 +1300,10 @@ def status_text(project, settings):
     elif settings.get("keyWarned"):
         automatic = "inactive: InfraNodus rejected the API key at the last recall. Update it in /plugin"
     else:
-        automatic = "active: recall at the first prompt of a session, saving at its end"
+        automatic = (
+            "active: recall at the first prompt of a session, after a compaction "
+            "and when a file the learnings name is opened; saving at its end"
+        )
         if os.environ.get("INFRANODUS_MEMORY_DISABLE_CAPTURE") == "1":
             automatic = "recall only: INFRANODUS_MEMORY_DISABLE_CAPTURE is set, so no session is sent"
     recall, upload = last_runs(project)
@@ -1085,6 +1317,7 @@ def status_text(project, settings):
         "forget-last also work without them",
         "Last recall: %s" % (recall or "none yet"),
         "Last upload: %s" % (upload or "none yet"),
+        "Recall log: %s" % recalls_log_path(),
         "Client: %s" % CLIENT,
         "Saves: %s" % save_setting(),
         "Recall: %s" % recall_mode(),
@@ -1126,7 +1359,7 @@ def recall_now(project, query):
         try:
             status, body = post(
                 base, key, "/recall",
-                recall_body(project, query),
+                recall_body(project, query, COMMAND_TIMEOUT_S),
                 COMMAND_TIMEOUT_S,
             )
         except Exception as error:
@@ -1270,6 +1503,20 @@ def main():
             outcome = "error:%s" % type(error).__name__
         log_timing("prompt", project, started, outcome)
         return 0
+    if action == "hook-file":
+        started = time.time()
+        try:
+            event = normalize_event(json.load(sys.stdin))
+            CLIENT = detect_client(event)
+            result = hook_file(event)
+            if result:
+                sys.stdout.write(json.dumps(result))
+                log_timing(
+                    "file", project_for(event.get("cwd") or os.getcwd()), started, "recalled"
+                )
+        except Exception as error:  # never disturb the tool call
+            log_timing("file", None, started, "error:%s" % type(error).__name__)
+        return 0
     if action == "hook-flush":
         started = time.time()
         outcome = "started"
@@ -1313,7 +1560,7 @@ def main():
         print(command(action, os.getcwd(), " ".join(sys.argv[2:])))
         return 0
     print(
-        "usage: memory.py hook-prompt | hook-flush | hook-command | "
+        "usage: memory.py hook-prompt | hook-file | hook-flush | hook-command | "
         + " | ".join(COMMANDS),
         file=sys.stderr,
     )
