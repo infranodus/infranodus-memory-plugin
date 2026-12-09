@@ -450,7 +450,9 @@ def propose_instruction(project):
             "and bring them up at most once per pause.",
             at_pause,
             "Each statement: one learning, at most two sentences and 400 characters, "
-            "with every important thing it names as a [[wikilink]] (at least two).",
+            "with every important thing it names as a [[wikilink]]: files, functions, "
+            "modules, endpoints, services, commands, settings and concepts. Usually "
+            "two to four per statement, at least two.",
             "Leave out what is already saved or already in the recalled memory. Having "
             "nothing to save is normal: then say nothing about it. If no InfraNodus "
             "tool is connected, skip all of this silently.",
