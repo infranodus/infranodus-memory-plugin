@@ -917,13 +917,13 @@ def hook_file(event):
 def hook_flush(event):
     """Starts the upload in a detached process and returns at once, so
     compaction and exit never wait on it."""
-    if os.environ.get("INFRANODUS_MEMORY_DISABLE_CAPTURE") == "1":
-        return
     cwd = event.get("cwd") or os.getcwd()
     project = active_project(cwd, load_settings())
     if project and event.get("hook_event_name") == "PreCompact":
         mark_compacted(event.get("session_id"))
         forget_shown_file_learnings(event.get("session_id"))
+    if os.environ.get("INFRANODUS_MEMORY_DISABLE_CAPTURE") == "1":
+        return
     if not project or not api_settings()[0]:
         return
     transcript = event.get("transcript_path") or ""

@@ -292,6 +292,12 @@ class MemoryHookTest(unittest.TestCase):
         self.assertEqual(len(FakeRecall.calls), 2)
         self.assertEqual([e["trigger"] for e in self.recall_log()], ["first", "compacted"])
 
+        # Recall only (no session is sent): a compaction still recalls again
+        recall_only = dict(self.env, INFRANODUS_MEMORY_DISABLE_CAPTURE="1")
+        self.compact(env=recall_only)
+        kept, _ = self.hook(env=recall_only)
+        self.assertEqual(kept["hookSpecificOutput"]["additionalContext"], BLOCK)
+
     def test_the_recall_says_how_long_it_waits_and_is_logged(self):
         self.hook(prompt="how do I run the tests " + "x" * 400)
         self.hook(session="s2", env=dict(self.env, CLAUDE_PLUGIN_OPTION_RECALL="graph"))
