@@ -43,7 +43,7 @@ Grok ignores a hook's stdout, so for it the recall block is also written to
 The hook never slows Claude down or gets in its way (design doc, "Performance:
 never slow the agent down"): it does work only on the first prompt of a
 session and on the first one after a compaction, calls /api/v1/recall once
-with a 4 s timeout (2 s when the recall setting is not graph-vector, see
+with a 4 s timeout (2 s when the recall setting is graph or words, see
 recall_mode), and on any failure prints nothing and exits 0. The file hook
 makes no call at all: it reads the file map that recall left on disk.
 
@@ -537,20 +537,24 @@ def session_started_at(session_id):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started))
 
 
-RECALL_MODES = ("words", "graph", "graph-vector")
-RECALL_DEFAULT = "graph-vector"
-# graph-vector embeds the learnings on the server when the prompt matched
-# little in the graph, which takes about 1.5 s on 300 learnings.
+RECALL_MODES = ("words", "graph", "graph-vector", "similarity", "similarity-graph-sim")
+RECALL_DEFAULT = "similarity-graph-sim"
+# These run a similarity search on the server, which embeds the learnings
+# the first time (about 1.5 s on 300 of them), so the hook waits longer.
+RECALL_SIMILARITY_MODES = ("graph-vector", "similarity", "similarity-graph-sim")
 RECALL_VECTOR_TIMEOUT_S = 4.0
 
 
 def recall_mode():
-    """How the server matches learnings to the prompt: graph-vector (the
-    default: GraphRAG through the graph's edges, with a vector-search
-    fallback when little matched), graph (without the fallback, faster) or
-    words (shared words and entities).
+    """How the server matches learnings to the prompt: similarity-graph-sim
+    (the default: the learnings closest to the prompt in meaning, then the
+    ones the graph links to them), similarity (the closest only),
+    graph-vector (GraphRAG through the graph's edges, with a similarity
+    search when little matched), graph (the edges only, faster) or words
+    (shared words and entities). A server that does not know a mode uses its
+    own default.
     The recall setting picks it; INFRANODUS_RECALL_MODE, when set to one of
-    the three, comes first (for clients without a settings screen)."""
+    them, comes first (for clients without a settings screen)."""
     for value in (
         os.environ.get("INFRANODUS_RECALL_MODE"),
         os.environ.get("CLAUDE_PLUGIN_OPTION_RECALL"),
@@ -578,7 +582,9 @@ def recall_body(project, prompt, timeout, files=False):
 
 
 def recall_timeout():
-    return RECALL_VECTOR_TIMEOUT_S if recall_mode() == "graph-vector" else RECALL_TIMEOUT_S
+    if recall_mode() in RECALL_SIMILARITY_MODES:
+        return RECALL_VECTOR_TIMEOUT_S
+    return RECALL_TIMEOUT_S
 
 
 def post(base, key, path, body, timeout):

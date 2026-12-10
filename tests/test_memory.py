@@ -57,11 +57,11 @@ class FakeRecall(BaseHTTPRequestHandler):
                 "block": BLOCK,
                 "graphUrl": "https://infranodus.com/u/learn-demo/edit",
                 "items": [{"kind": "learning", "type": "trap", "text": "x"}],
-                "mode": "words" if body.get("mode") == "graph-vector" else body.get("mode"),
+                "mode": "words" if body.get("mode") == memory.RECALL_DEFAULT else body.get("mode"),
                 "timings": {"read": 3, "retrieve": 4},
             }
-            if body.get("mode") == "graph-vector":
-                payload.update(requestedMode="graph-vector", fallback="timeout")
+            if body.get("mode") == memory.RECALL_DEFAULT:
+                payload.update(requestedMode=memory.RECALL_DEFAULT, fallback="timeout")
             if FakeRecall.saved:
                 payload["saved"] = FakeRecall.saved
             if FakeRecall.file_learnings and body.get("files"):
@@ -311,7 +311,7 @@ class MemoryHookTest(unittest.TestCase):
         slow, quick, failed = self.recall_log()
         self.assertEqual(slow["project"], "demo-repo")
         self.assertEqual(slow["session"], "s1")
-        self.assertEqual(slow["requested"], "graph-vector")
+        self.assertEqual(slow["requested"], "similarity-graph-sim")
         self.assertEqual(slow["mode"], "words")
         self.assertEqual(slow["fallback"], "timeout")
         self.assertEqual(slow["serverMs"], {"read": 3, "retrieve": 4})
@@ -396,20 +396,22 @@ class MemoryHookTest(unittest.TestCase):
             sum(1 for a in answered if a), memory.FILE_RECALL_MAX_PER_SESSION
         )
 
-    def test_recall_mode_is_graph_vector_unless_set_and_only_it_waits_longer(self):
+    def test_recall_mode_is_similarity_graph_sim_unless_set_and_similarity_modes_wait_longer(self):
         setting = "CLAUDE_PLUGIN_OPTION_RECALL"
         cases = [
-            ({}, "graph-vector"),
+            ({}, "similarity-graph-sim"),
+            ({setting: "graph-vector"}, "graph-vector"),
+            ({setting: "similarity"}, "similarity"),
             ({setting: "graph"}, "graph"),
             ({setting: "words"}, "words"),
-            ({setting: "nonsense"}, "graph-vector"),
+            ({setting: "nonsense"}, "similarity-graph-sim"),
             ({setting: "words", "INFRANODUS_RECALL_MODE": "graph"}, "graph"),
             ({setting: "words", "INFRANODUS_RECALL_MODE": "nonsense"}, "words"),
         ]
         for index, (extra, expected) in enumerate(cases):
             self.hook(session="m%d" % index, env=dict(self.env, **extra))
             self.assertEqual(FakeRecall.calls[index]["body"]["mode"], expected, extra)
-        self.assertIn("Recall: graph-vector", self.command("status"))
+        self.assertIn("Recall: similarity-graph-sim", self.command("status"))
 
         # Slower than the 2 s limit: kept by default, dropped in graph
         FakeRecall.delay = memory.RECALL_TIMEOUT_S + 0.5

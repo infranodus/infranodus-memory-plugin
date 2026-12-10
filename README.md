@@ -110,7 +110,7 @@ With an API key set:
 - **The first time in a project**, it tells you once: "InfraNodus memory is on
   for `<project>` → graph link."
 - **It never slows Claude down:** a 2 s limit on the one call (4 s with the
-  default `graph-vector` recall), which the server is told, so it answers by
+  default `similarity-graph-sim` recall), which the server is told, so it answers by
   shared words in time when the graph search is slow; on any error or
   timeout it does nothing and says nothing.
 - **Without an API key** none of the above runs and nothing is sent. The
@@ -156,11 +156,14 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
   (how to work in each project) or `memories` (facts about clients,
   companies, cases, each in its own `memory-<topic>` graph).
 - `recall` (optional): how learnings are matched to your first prompt.
-  `graph-vector` (the default: GraphRAG through the graph's relations and
-  two hops, plus a similarity search when the prompt matched fewer than
-  three learnings directly; the hook waits up to 4 s for it), `graph` (the
-  relations only: faster, a 2 s wait, and nothing is recalled when nothing
-  matches) or `words` (shared words and entities).
+  `similarity-graph-sim` (the default: the four learnings closest to your
+  prompt in meaning, then up to four the memory graph links to them; the
+  hook waits up to 4 s for it), `similarity` (the eight closest only),
+  `graph-vector` (the earlier default: GraphRAG through the graph's
+  relations and two hops, plus a similarity search when the prompt matched
+  fewer than three learnings directly), `graph` (the relations only:
+  faster, a 2 s wait, and nothing is recalled when nothing matches) or
+  `words` (shared words and entities).
 - `propose` (optional): saving learnings while you work, not only when the
   session ends. `ask` (the default: at a pause in the work, such as a
   finished task or before a commit, Claude proposes up to five learnings
@@ -201,7 +204,7 @@ For a local InfraNodus server, start Claude Code with
 key in `/plugin`. The key is only sent to infranodus.com or to a server on
 this machine; any other address is refused.
 
-`INFRANODUS_RECALL_MODE` (`graph`, `graph-vector` or `words`) comes before the
+`INFRANODUS_RECALL_MODE` (one of the `recall` values) comes before the
 `recall` setting, for clients without a settings screen.
 
 - Build plan and tasks: `docs/plan.md` and `docs/todo/` in the
