@@ -23,6 +23,18 @@
 				]
 			}
 		],
+		"PostToolUse": [
+			{
+				"matcher": "Read|Edit|Write",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/memory.py\" hook-file",
+						"timeout": 2
+					}
+				]
+			}
+		],
 		"PreCompact": [
 			{
 				"hooks": [

@@ -92,6 +92,12 @@ With an API key set:
   one gap the memory doesn't cover. Up to two of the five are learnings a
   dream marked `core`, given whatever the prompt is. Later prompts send
   nothing.
+- **After a compaction**, the next prompt gets a recall again, for that
+  prompt, because a compaction drops what was recalled before.
+- **When Claude reads or edits a file that learnings name**, it is given up
+  to 3 of them, once per file and at most 15 files a session. Nothing is sent
+  at that moment: the first prompt's recall brings the list of files the
+  project's learnings name, and it is kept on your machine for the session.
 - **At the end of a session** (and before a compaction), it trims what
   happened (your prompts, Claude's final answers, failed tool calls, files
   edited, commands that worked; secrets and `<private>…</private>` text
@@ -103,8 +109,10 @@ With an API key set:
   undo)."
 - **The first time in a project**, it tells you once: "InfraNodus memory is on
   for `<project>` → graph link."
-- **It never slows Claude down:** a 2 s limit on the one call; on any error
-  or timeout it does nothing and says nothing.
+- **It never slows Claude down:** a 2 s limit on the one call (4 s with the
+  default `similarity-graph-sim` recall), which the server is told, so it answers by
+  shared words in time when the graph search is slow; on any error or
+  timeout it does nothing and says nothing.
 - **Without an API key** none of the above runs and nothing is sent. The
   first prompt in a project says once: "InfraNodus memory: add an API key in
   /plugin to turn on automatic memory for `<project>`."
@@ -148,11 +156,22 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
   (how to work in each project) or `memories` (facts about clients,
   companies, cases, each in its own `memory-<topic>` graph).
 - `recall` (optional): how learnings are matched to your first prompt.
-  `graph-vector` (the default: GraphRAG through the graph's relations and
-  two hops, plus a similarity search when the prompt matched fewer than
-  three learnings directly; the hook waits up to 4 s for it), `graph` (the
-  relations only: faster, a 2 s wait, and nothing is recalled when nothing
-  matches) or `words` (shared words and entities).
+  `similarity-graph-sim` (the default: the four learnings closest to your
+  prompt in meaning, then up to four the memory graph links to them; the
+  hook waits up to 4 s for it), `similarity-graph-sim-span` (the same,
+  following only the links that lead out of the closest four),
+  `similarity-wide-graph-sim` (the graph
+  starts from all eight closest, and what it links replaces the less close
+  four),
+  `similarity-graph` (the same as the default, with the
+  linked ones in the graph's order), `similarity` (the eight closest only),
+  `graph-similarity` (four learnings through the graph's relations and
+  two hops, four by similarity), `graph-similarity-fallback` (the
+  relations, plus a similarity search when the prompt matched fewer than
+  three learnings directly; `graph-vector`, its earlier name, still
+  works), `graph` (the relations only:
+  faster, a 2 s wait, and nothing is recalled when nothing matches) or
+  `words` (shared words and entities).
 - `propose` (optional): saving learnings while you work, not only when the
   session ends. `ask` (the default: at a pause in the work, such as a
   finished task or before a commit, Claude proposes up to five learnings
@@ -171,7 +190,14 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
 - `~/.infranodus/chats/<project>/`: for the chats graph, the digests of the
   current run and `state.json`, the statement and tags of every chat already
   in the graph.
+- `~/.infranodus/sessions/<id>.files.json`: for a session, the files the
+  project's learnings name, with those learnings.
 - `~/.infranodus/timings.log`: how long each hook run took.
+- `~/.infranodus/recalls.log`: one line per recall, to see what recall does:
+  what asked for it (first prompt, compaction, a file), the first 300
+  characters of the prompt, how the server answered (the mode, whether it
+  fell back to shared words, its timings) and the start of each learning
+  given. It stays on your machine.
 
 ## Development
 
@@ -186,7 +212,7 @@ For a local InfraNodus server, start Claude Code with
 key in `/plugin`. The key is only sent to infranodus.com or to a server on
 this machine; any other address is refused.
 
-`INFRANODUS_RECALL_MODE` (`graph`, `graph-vector` or `words`) comes before the
+`INFRANODUS_RECALL_MODE` (one of the `recall` values) comes before the
 `recall` setting, for clients without a settings screen.
 
 - Build plan and tasks: `docs/plan.md` and `docs/todo/` in the

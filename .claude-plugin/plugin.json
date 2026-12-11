@@ -38,8 +38,8 @@
     "recall": {
       "type": "string",
       "title": "How learnings are matched to your prompt (optional)",
-      "description": "graph-vector (the default: through the relations in the memory graph, plus a similarity search when little matched, which can add a second or more), graph (the relations only, faster; nothing is recalled when nothing matches), or words (shared words only).",
-      "default": "graph-vector"
+      "description": "similarity-graph-sim (the default: the learnings closest to your prompt in meaning, then the ones the memory graph links to them), similarity-graph-sim-span (the default, following only the links that lead out of the closest four), similarity-wide-graph-sim (the graph starts from all eight closest, and what it links replaces the less close four), similarity-graph (the same as the default, the linked ones in the graph's order), similarity (the closest only), graph-similarity (half through the relations in the memory graph, half by similarity), graph-similarity-fallback (through the relations, plus a similarity search when little matched), graph (the relations only, faster; nothing is recalled when nothing matches), or words (shared words only).",
+      "default": "similarity-graph-sim"
     },
     "propose": {
       "type": "string",
