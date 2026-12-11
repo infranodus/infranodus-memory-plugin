@@ -544,8 +544,9 @@ RECALL_MODES = (
     "similarity",
     "similarity-graph",
     "similarity-graph-sim",
-    "similarity-wide-graph-sim",
     "similarity-graph-sim-span",
+    "similarity-wide-graph-sim",
+    "similarity-wide-graph-sim-turns",
 )
 RECALL_DEFAULT = "similarity-graph-sim"
 # These run a similarity search on the server, which embeds the learnings
@@ -557,9 +558,11 @@ RECALL_VECTOR_TIMEOUT_S = 4.0
 def recall_mode():
     """How the server matches learnings to the prompt: similarity-graph-sim
     (the default: the learnings closest to the prompt in meaning, then the
-    ones the graph links to them, closest first), similarity-wide-graph-sim
+    ones the graph links to them, closest first), similarity-graph-sim-span
+    (the same, following only the links that lead out of the closest four),
+    similarity-wide-graph-sim
     (the graph starts from all eight closest, and what it links replaces the
-    less close four), similarity-graph-sim-span (that start, with one linked
+    less close four), similarity-wide-graph-sim-turns (that start, with one linked
     learning per close learning, kept only next to the one it adds to),
     similarity-graph (the same as the default,
     the linked ones in the graph's order), similarity (the closest only),
