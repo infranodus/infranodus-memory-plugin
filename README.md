@@ -166,7 +166,9 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
   `similarity-graph` (the same as the default, with the
   linked ones in the graph's order), `similarity` (the eight closest only),
   `graph-similarity` (four learnings through the graph's relations and
-  two hops, four by similarity; `graph-vector`, its earlier name, still
+  two hops, four by similarity), `graph-similarity-fallback` (the
+  relations, plus a similarity search when the prompt matched fewer than
+  three learnings directly; `graph-vector`, its earlier name, still
   works), `graph` (the relations only:
   faster, a 2 s wait, and nothing is recalled when nothing matches) or
   `words` (shared words and entities).
