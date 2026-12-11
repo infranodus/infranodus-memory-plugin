@@ -546,6 +546,7 @@ RECALL_MODES = (
     "similarity-graph-sim",
     "similarity-graph-sim-span",
     "similarity-wide-graph-sim",
+    "similarity-wide-graph-sim-nospan",
     "similarity-wide-graph-sim-turns",
 )
 RECALL_DEFAULT = "similarity-graph-sim"
@@ -562,7 +563,8 @@ def recall_mode():
     (the same, following only the links that lead out of the closest four),
     similarity-wide-graph-sim
     (the graph starts from all eight closest, and what it links replaces the
-    less close four), similarity-wide-graph-sim-turns (that start, with one linked
+    less close four), similarity-wide-graph-sim-nospan (the same, following
+    every link), similarity-wide-graph-sim-turns (that start, with one linked
     learning per close learning, kept only next to the one it adds to),
     similarity-graph (the same as the default,
     the linked ones in the graph's order), similarity (the closest only),
