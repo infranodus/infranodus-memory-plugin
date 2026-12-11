@@ -160,7 +160,9 @@ They are namespaced, so they don't clash with Claude Code's own `/memory`.
   prompt in meaning, then up to four the memory graph links to them; the
   hook waits up to 4 s for it), `similarity-wide-graph-sim` (the graph
   starts from all eight closest, and what it links replaces the less close
-  four), `similarity-graph` (the same as the default, with the
+  four), `similarity-graph-sim-span` (that start, with one linked learning
+  per close learning, kept only next to the one it adds to),
+  `similarity-graph` (the same as the default, with the
   linked ones in the graph's order), `similarity` (the eight closest only),
   `graph-vector` (the earlier default: GraphRAG through the graph's
   relations and two hops, plus a similarity search when the prompt matched
