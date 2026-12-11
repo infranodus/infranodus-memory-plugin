@@ -540,7 +540,7 @@ def session_started_at(session_id):
 RECALL_MODES = (
     "words",
     "graph",
-    "graph-vector",
+    "graph-similarity",
     "similarity",
     "similarity-graph",
     "similarity-graph-sim",
@@ -564,10 +564,10 @@ def recall_mode():
     less close four),
     similarity-graph (the same as the default,
     the linked ones in the graph's order), similarity (the closest only),
-    graph-vector (GraphRAG through the graph's edges, with a similarity
-    search when little matched), graph (the edges only, faster) or words
-    (shared words and entities). A server that does not know a mode uses its
-    own default.
+    graph-similarity (four through the graph's edges and four by similarity;
+    graph-vector, its earlier name, is read as it), graph (the edges only,
+    faster) or words (shared words and entities). A server that does not know
+    a mode uses its own default.
     The recall setting picks it; INFRANODUS_RECALL_MODE, when set to one of
     them, comes first (for clients without a settings screen)."""
     for value in (
@@ -575,6 +575,8 @@ def recall_mode():
         os.environ.get("CLAUDE_PLUGIN_OPTION_RECALL"),
     ):
         mode = _setting(value).lower()
+        if mode == "graph-vector":
+            mode = "graph-similarity"
         if mode in RECALL_MODES:
             return mode
     return RECALL_DEFAULT

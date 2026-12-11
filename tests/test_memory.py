@@ -400,7 +400,8 @@ class MemoryHookTest(unittest.TestCase):
         setting = "CLAUDE_PLUGIN_OPTION_RECALL"
         cases = [
             ({}, "similarity-graph-sim"),
-            ({setting: "graph-vector"}, "graph-vector"),
+            ({setting: "graph-similarity"}, "graph-similarity"),
+            ({setting: "graph-vector"}, "graph-similarity"),
             ({setting: "similarity"}, "similarity"),
             ({setting: "similarity-graph"}, "similarity-graph"),
             ({setting: "similarity-wide-graph-sim"}, "similarity-wide-graph-sim"),
