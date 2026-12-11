@@ -402,6 +402,7 @@ class MemoryHookTest(unittest.TestCase):
             ({}, "similarity-graph-sim"),
             ({setting: "graph-vector"}, "graph-vector"),
             ({setting: "similarity"}, "similarity"),
+            ({setting: "similarity-graph"}, "similarity-graph"),
             ({setting: "graph"}, "graph"),
             ({setting: "words"}, "words"),
             ({setting: "nonsense"}, "similarity-graph-sim"),

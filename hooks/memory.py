@@ -537,18 +537,26 @@ def session_started_at(session_id):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started))
 
 
-RECALL_MODES = ("words", "graph", "graph-vector", "similarity", "similarity-graph-sim")
+RECALL_MODES = (
+    "words",
+    "graph",
+    "graph-vector",
+    "similarity",
+    "similarity-graph",
+    "similarity-graph-sim",
+)
 RECALL_DEFAULT = "similarity-graph-sim"
 # These run a similarity search on the server, which embeds the learnings
 # the first time (about 1.5 s on 300 of them), so the hook waits longer.
-RECALL_SIMILARITY_MODES = ("graph-vector", "similarity", "similarity-graph-sim")
+RECALL_VECTOR_MODES = tuple(m for m in RECALL_MODES if m not in ("words", "graph"))
 RECALL_VECTOR_TIMEOUT_S = 4.0
 
 
 def recall_mode():
     """How the server matches learnings to the prompt: similarity-graph-sim
     (the default: the learnings closest to the prompt in meaning, then the
-    ones the graph links to them), similarity (the closest only),
+    ones the graph links to them, closest first), similarity-graph (the same,
+    the linked ones in the graph's order), similarity (the closest only),
     graph-vector (GraphRAG through the graph's edges, with a similarity
     search when little matched), graph (the edges only, faster) or words
     (shared words and entities). A server that does not know a mode uses its
@@ -582,7 +590,7 @@ def recall_body(project, prompt, timeout, files=False):
 
 
 def recall_timeout():
-    if recall_mode() in RECALL_SIMILARITY_MODES:
+    if recall_mode() in RECALL_VECTOR_MODES:
         return RECALL_VECTOR_TIMEOUT_S
     return RECALL_TIMEOUT_S
 
